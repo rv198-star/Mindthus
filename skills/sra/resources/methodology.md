@@ -156,20 +156,23 @@ advocacy, ambient inference, and sunk-cost narrative.
 
 Workflow:
 
-1. records a context-admission ledger;
-2. separates current authority, evidence, assumptions, scoped history, advocacy, and
-   prior conclusions;
-3. aligns candidate structure without equalizing real evidence differences;
-4. rejects candidate cards that pre-label SRA roles or scores;
-5. builds independent challenge and situated packets with hashes and packet-specific
+1. receives one dedicated `decision_question` plus already separated context fragments;
+2. records a context-admission ledger without semantically splitting raw conversation text;
+3. declares shared resource pools with stable IDs, typed capacity, and decision windows;
+4. aligns candidate structure without equalizing real evidence differences;
+5. rejects candidate cards that pre-label SRA roles or scores;
+6. builds independent challenge and situated packets with hashes and packet-specific
    output schemas;
-6. compares only typed allocation fields;
-7. opens one targeted reconciliation only when the views materially conflict.
+7. records one allocation-ledger posture and current resource allocation per candidate;
+8. compares the actual typed tranche, ceiling, reserve, and authorization—not only the
+   selected candidate ID;
+9. opens one targeted reconciliation only when the views materially conflict.
 
-Agentic SRA owns relevance challenges, feasibility, candidate roles, necessity,
-contraction, current floor, replenishment, situated state interpretation, and conflict
-reconciliation. Scripts own packet construction, hashes, references, status transitions,
-typed comparison, carrier artifacts, and rendering.
+Agentic SRA owns context-fragment normalization, relevance challenges, feasibility,
+candidate roles, necessity, contraction, current floor, replenishment, situated state
+interpretation, and conflict reconciliation. Scripts own declared-fragment admission,
+resource/reference validation, packet construction, hashes, deterministic invariants,
+status reconstruction, typed comparison, carrier artifacts, and rendering.
 
 View plans:
 
@@ -180,10 +183,12 @@ View plans:
 
 The challenge is a calibration view, not default final authority. The situated judgment
 is action-bearing because it retains real future switching cost, reusable assets,
-remaining cost, commitments, and authority. Agreement finalizes the situated result;
-conflict receives one bounded reconciliation that may remain blocked. Fresh read-only
-carriers are preferred when their cost is justified, but fresh-context execution is a
-carrier property rather than proof of better judgment. See `context-isolation.md`.
+remaining cost, commitments, and authority. Agreement requires the same typed commitment:
+one engineer-hour and six engineer-months to the same candidate are a conflict. Conflict
+receives one bounded reconciliation that may remain conditional or blocked. Fresh
+read-only carriers are preferred when their cost is justified, but fresh-context
+execution is a carrier property rather than proof of better judgment. See
+`context-isolation.md`.
 
 ## Allocation Frame
 
@@ -196,7 +201,7 @@ Every applicable SRA judgment establishes the smallest sufficient frame:
 | `time_window` | How long is this decision valid? |
 | `risk_floor` | What safety, compliance, ethics, authority, survival, or other limit cannot be crossed? |
 | `decision_owner` | Who can authorize allocation, stopping, or a target change? |
-| `contested_resource` | Which specific resource is actually shared and scarce? |
+| `resource_pools` | Which specific resources are shared and scarce, what capacity exists, and for which window? |
 | `evidence_ceiling` | What can current evidence support, and what remains assumption? |
 
 The target threshold remains fixed during allocation pressure tests. A cheaper survival
@@ -238,7 +243,7 @@ Full mode uses a minimum comparable candidate card:
 candidate_id
 action_statement
 expected_target_effect
-resource_demand
+resource_demand -> resource_id + exact | bounded | ordinal | indivisible quantity
 depends_on
 unlocks
 substitutes_for
@@ -416,6 +421,33 @@ Before ranking, identify:
 - which tasks require a fixed or indivisible resource block.
 
 Tasks that use independent non-contested resources do not need a forced global rank.
+
+Runtime quantities may be:
+
+- `exact`: one mechanically comparable amount and unit;
+- `bounded`: a lower and upper bound in one unit;
+- `ordinal`: an explicit qualitative amount;
+- `indivisible`: one named block that cannot be split without changing meaning.
+
+Workflow checks units and exact capacity only when the representation supports that
+operation. It does not translate unlike resources into a universal score.
+
+### Runtime Allocation Ledger
+
+The v0.3 runtime records exactly one row per candidate:
+
+```text
+candidate_id
+posture: floor | maintenance | candidate | defer | stop
+current_allocations[]
+reason
+```
+
+`floor` and `maintenance` carry nonzero current allocation; `candidate`, `defer`, and
+`stop` carry zero. This single ledger replaces overlapping `current_floor`,
+`maintenance`, `defer`, and `stop` ID lists. The decision separately records a typed
+`next_tranche`, `investment_ceiling`, and reserve allocation. Scripts enforce these
+mechanical relationships without deciding which posture is semantically correct.
 
 ## Lite Mode
 
@@ -703,10 +735,12 @@ selected mainline. SRA does not redesign the carrier.
 
 ### WAE
 
-SRA uses a WAE-shaped hybrid runtime: Workflow owns admission mechanics, candidate
-structural alignment, packet hashes, typed comparison, status transitions, and reference
-checks; Agentic SRA owns semantic allocation and conflict reconciliation; Evidence
-constrains claims. WAE re-enters only when those controller boundaries are misassigned.
+SRA uses a WAE-shaped hybrid runtime: Workflow owns declared-fragment admission,
+candidate and resource structural alignment, packet hashes, allocation-ledger
+invariants, typed comparison, deterministic state reconstruction, and reference checks;
+Agentic SRA owns context normalization, semantic allocation, and conflict reconciliation;
+Evidence constrains claims. WAE re-enters only when those controller boundaries are
+misassigned.
 
 ### TVG
 
@@ -745,13 +779,14 @@ the decision. Internal field names belong in audit, validation, or handoff views
 
 ## Claim Ceiling
 
-Allowed first-release claim:
+Allowed runtime claim:
 
 > SRA provides lightweight and expanded contracts for making scarce-resource allocation
-> explicit, evidence-bounded, and action-changing, with tested routing boundaries against
-> neighboring Mindthus methods.
+> explicit, evidence-bounded, and action-changing, with a typed resource carrier,
+> deterministic allocation invariants, context-calibrated dual views, and tested routing
+> boundaries against neighboring Mindthus methods.
 
-The first release does not claim that SRA:
+The runtime does not claim that SRA:
 
 - always finds the correct priority;
 - maximizes ROI;
@@ -759,27 +794,50 @@ The first release does not claim that SRA:
 - proves real-world business value through pressure tests;
 - turns a shape-valid artifact into semantic approval.
 
+## Runtime Finalization And Version Boundary
+
+Allocation outcome and runtime state have one mapping:
+
+| Outcome | Immediate authorization | Finalization |
+|---|---|---|
+| `allocate` | yes | `finalized` |
+| `conditional` | no, until its named condition | `conditional` |
+| `infeasible` | no target-reaching allocation | `finalized` |
+| `blocked` | no | `blocked` |
+| `request_missing_context` | no | `blocked` |
+
+The checker reconstructs the mode, view plan, coverage plan, stage status, comparison,
+reconciliation packet, final source, and trace contract from the raw input and recorded
+artifacts. `run.json` is a cache rather than independent authority.
+
+Prepared SRA run directories are version-bound. The v0.3 writer refuses to resume a
+v0.2 run because the resource carrier, allocation ledger, finalization semantics, and
+trace contract changed. Prepare a new v0.3 run from the source decision context.
+
 ## Script Boundary
 
 Scripts may:
 
-- build a context-admission ledger and shared decision base;
-- align candidate cards and create input-order-independent challenge aliases;
+- build a declared-fragment context-admission ledger and shared decision base;
+- align candidate cards, resource pools, and input-order-independent challenge aliases;
 - reject pre-decided semantic role or score fields;
+- validate exact, bounded, ordinal, and indivisible resource quantities;
+- enforce deterministic allocation-ledger, capacity, ceiling, and outcome invariants;
 - generate independent challenge and situated packets plus packet-specific schemas;
 - generate packet-bound, fresh-subagent, and ephemeral-CLI carrier artifacts;
-- manage orthogonal coverage, challenge, situated, comparison, reconciliation, and
-  finalization status;
+- reconstruct orthogonal coverage, challenge, situated, comparison, reconciliation, and
+  finalization status from recorded artifacts;
 - compare stable typed allocation fields without selecting a winner;
-- generate one targeted reconciliation packet on conflict;
-- lock packet and judgment hashes;
+- generate and verify one targeted reconciliation packet on conflict;
+- lock packet and judgment hashes and validate trace event payload/order;
 - validate candidate, evidence, assumption, and state references;
 - check that sunk cost is rejected as a continuation basis;
-- render the finalized decision without recomputing it;
-- validate fidelity fields, enums, evidence surfaces, and reranking triggers.
+- render the terminal decision without recomputing it;
+- validate fidelity fields, canonical enums, evidence surfaces, and reranking triggers.
 
 Scripts do not:
 
+- semantically split raw conversation text into context fragments;
 - classify semantic context truth or guarantee complete context;
 - choose the priority;
 - compute semantic ROI;

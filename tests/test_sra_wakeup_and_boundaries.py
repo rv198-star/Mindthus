@@ -142,6 +142,11 @@ class SraWakeupAndBoundaryAuditTests(unittest.TestCase):
                 text = path.read_text(encoding="utf-8")
                 self.assertIn("Use directly when", text)
                 self.assertIn("already-judgeable actions or bundles", text)
+                domain = path.parent / "scripts" / "sra_domain.py"
+                self.assertTrue(domain.is_file(), domain)
+                domain_text = domain.read_text(encoding="utf-8")
+                self.assertIn("sra.decision-context-input.v0.3", domain_text)
+                self.assertIn("finalization_status_for_outcome", domain_text)
 
     def test_passive_descriptions_reject_missing_inputs_and_single_mainline_carriers(self):
         using_frontmatter = USING.read_text(encoding="utf-8").split("---", 2)[1]

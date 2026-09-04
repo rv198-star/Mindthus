@@ -90,12 +90,48 @@ def _polish_id(candidates: list[dict], id_field: str) -> str:
     )
 
 
+def _resource_allocation(packet: dict, amount: float) -> dict:
+    pool = packet["allocation_frame"]["resource_pools"][0]
+    return {
+        "resource_id": pool["resource_id"],
+        "quantity": {
+            "quantity_kind": "exact",
+            "amount": amount,
+            "unit": pool["capacity"]["unit"],
+        },
+    }
+
+
+def _allocation_ledger(
+    packet: dict,
+    *,
+    id_field: str,
+    selected: str,
+) -> list[dict]:
+    result = []
+    for candidate in packet["candidates"]:
+        candidate_id = candidate[id_field]
+        selected_row = candidate_id == selected
+        result.append(
+            {
+                id_field: candidate_id,
+                "posture": "candidate" if selected_row else "maintenance",
+                "current_allocations": [] if selected_row else [_resource_allocation(packet, 0.1)],
+                "reason": (
+                    "Eligible for the next replenishment tranche."
+                    if selected_row
+                    else "Keep only a bounded maintenance floor during this tranche."
+                ),
+            }
+        )
+    return result
+
+
 def build_challenge_judgment(run_dir: Path, *, select_polish: bool = False) -> dict:
     packet = json.loads((run_dir / "challenge-packet.json").read_text(encoding="utf-8"))
     selected = _polish_id(packet["candidates"], "challenge_id") if select_polish else _selected_id(
         packet["candidates"], "challenge_id"
     )
-    polish = _polish_id(packet["candidates"], "challenge_id")
     assessments = []
     for candidate in packet["candidates"]:
         role, contraction, break_point = candidate_role(candidate["action_statement"])
@@ -114,29 +150,31 @@ def build_challenge_judgment(run_dir: Path, *, select_polish: bool = False) -> d
         item for item in packet["candidates"] if item["challenge_id"] == selected
     )
     return {
-        "schema_version": "sra.challenge-judgment.v0.2",
+        "schema_version": "sra.challenge-judgment.v0.3",
         "stage": "challenge",
         "packet_hash": packet["packet_hash"],
         "allocation_outcome": "allocate",
         "candidate_assessments": assessments,
-        "current_floor": [selected],
+        "allocation_ledger": _allocation_ledger(
+            packet, id_field="challenge_id", selected=selected
+        ),
         "next_tranche": {
-            "challenge_id": selected,
-            "description": "Allocate one bounded engineer-day.",
-            "reason": "The selected action remains after contraction.",
+            "target_id": selected,
+            "resource_allocations": [_resource_allocation(packet, 0.9)],
+            "window": packet["allocation_frame"]["time_window"],
+            "completion_signal": "Produce one decision-relevant validation result.",
+            "start_condition": "",
+            "reason": "The selected action remains preferred after contraction.",
         },
-        "investment_ceiling": "One engineer-day before reranking.",
+        "investment_ceiling": [_resource_allocation(packet, 1.0)],
         "authorization_horizon": "one_tranche",
-        "maintenance": [polish] if selected != polish else [],
         "reserve": {
             "status": "none",
-            "challenge_id": "none",
-            "reason": "No packet evidence requires reserving the full tranche.",
+            "resource_allocations": [],
+            "reason": "No packet evidence requires reserving the tranche.",
             "release_trigger": "Not applicable while reserve is none.",
             "review_time": "At the next tranche checkpoint.",
         },
-        "defer": [polish] if selected != polish else [],
-        "stop": [],
         "rerank_triggers": ["The selected tranche closes the gap or reveals a blocker."],
         "missing_information": [],
         "evidence_refs": selected_candidate.get("evidence_refs", []),
@@ -155,7 +193,6 @@ def _state_refs_by_kind(packet: dict) -> dict[str, list[str]]:
 def build_situated_judgment(run_dir: Path, *, select_polish: bool = False) -> dict:
     packet = json.loads((run_dir / "situated-packet.json").read_text(encoding="utf-8"))
     selected = "page-polish" if select_polish else "payment-validation"
-    polish = "page-polish"
     assessments = []
     for candidate in packet["candidates"]:
         role, contraction, break_point = candidate_role(candidate["action_statement"])
@@ -194,38 +231,52 @@ def build_situated_judgment(run_dir: Path, *, select_polish: bool = False) -> di
     selected_candidate = next(
         item for item in packet["candidates"] if item["candidate_id"] == selected
     )
+    available_evidence = {item["evidence_id"] for item in packet.get("evidence", [])}
+    available_assumptions = {item["assumption_id"] for item in packet.get("assumptions", [])}
+    evidence_refs = list(
+        dict.fromkeys(
+            selected_candidate.get("evidence_refs", [])
+            + [item for item in ("E-page", "E-spend") if item in available_evidence]
+        )
+    )
+    assumption_refs = list(
+        dict.fromkeys(
+            selected_candidate.get("assumption_refs", [])
+            + [item for item in ("A-switch-cost",) if item in available_assumptions]
+        )
+    )
     return {
-        "schema_version": "sra.situated-judgment.v0.2",
+        "schema_version": "sra.situated-judgment.v0.3",
         "stage": "situated",
         "packet_hash": packet["packet_hash"],
         "allocation_outcome": "allocate",
         "candidate_assessments": assessments,
         "state_considerations": state_considerations,
-        "current_floor": [selected],
+        "allocation_ledger": _allocation_ledger(
+            packet, id_field="candidate_id", selected=selected
+        ),
         "next_tranche": {
-            "candidate_id": selected,
-            "description": "Allocate one bounded engineer-day.",
+            "target_id": selected,
+            "resource_allocations": [_resource_allocation(packet, 0.9)],
+            "window": packet["allocation_frame"]["time_window"],
+            "completion_signal": "Produce one decision-relevant validation result.",
+            "start_condition": "",
             "reason": "The selected action remains preferred after real state costs are considered.",
         },
-        "investment_ceiling": "One engineer-day before reranking.",
+        "investment_ceiling": [_resource_allocation(packet, 1.0)],
         "authorization_horizon": "one_tranche",
-        "maintenance": [polish] if selected != polish else [],
         "reserve": {
             "status": "none",
-            "candidate_id": "none",
-            "reason": "No admitted state requires reserving the full tranche.",
+            "resource_allocations": [],
+            "reason": "No admitted state requires reserving the tranche.",
             "release_trigger": "Not applicable while reserve is none.",
             "review_time": "At the next tranche checkpoint.",
         },
-        "defer": [polish] if selected != polish else [],
-        "stop": [],
         "rerank_triggers": ["The selected tranche closes the gap or reveals a blocker."],
         "missing_information": [],
         "state_refs": state_refs,
-        "evidence_refs": selected_candidate.get("evidence_refs", []) + ["E-page", "E-spend"],
-        "assumption_refs": list(
-            dict.fromkeys(selected_candidate.get("assumption_refs", []) + ["A-switch-cost"])
-        ),
+        "evidence_refs": evidence_refs,
+        "assumption_refs": assumption_refs,
         "sunk_cost_used_as_reason": False,
         "claim_ceiling": "This allocation applies to the current release window only.",
     }
@@ -273,7 +324,7 @@ def record_valid_views(run_dir: Path, *, conflict: bool = False) -> None:
 def build_reconciliation_judgment(run_dir: Path) -> dict:
     packet = json.loads((run_dir / "reconciliation-packet.json").read_text(encoding="utf-8"))
     situated = build_situated_judgment(run_dir)
-    situated["schema_version"] = "sra.reconciliation-judgment.v0.2"
+    situated["schema_version"] = "sra.reconciliation-judgment.v0.3"
     situated["stage"] = "reconciliation"
     situated["packet_hash"] = packet["packet_hash"]
     situated["allocation_outcome"] = "allocate"
@@ -375,16 +426,15 @@ class SraContextCalibrationTests(unittest.TestCase):
             run_dir = prepare_run(Path(tmp))
             admission = json.loads((run_dir / "context-admission.json").read_text(encoding="utf-8"))
             by_id = {item["context_id"]: item for item in admission["items"]}
-            self.assertEqual(by_id["C-current"]["admission"], "admitted")
             self.assertEqual(by_id["C-quality"]["admitted_as"], "decision_constraint")
             self.assertEqual(by_id["C-prior"]["admission"], "quarantined")
             self.assertEqual(by_id["C-advocacy"]["admission"], "quarantined")
             self.assertEqual(by_id["C-history"]["admitted_as"], "scoped_history")
 
-    def test_current_instruction_cannot_be_excluded(self):
+    def test_protected_user_constraint_cannot_be_excluded(self):
         with tempfile.TemporaryDirectory() as tmp:
             data = template_data()
-            current = next(item for item in data["context_items"] if item["context_id"] == "C-current")
+            current = next(item for item in data["context_items"] if item["context_id"] == "C-quality")
             current["requested_disposition"] = "exclude"
             input_path = Path(tmp) / "input.json"
             write_json(input_path, data)
@@ -411,19 +461,19 @@ class SraContextCalibrationTests(unittest.TestCase):
             )
             self.assertIn("supplied challenge IDs in every identifier-bearing field", prompt)
             self.assertIn("prose is not identity evidence", prompt)
-            self.assertIn("a reranking trigger alone does not make the allocation conditional", prompt)
-            self.assertIn("merely reusable baseline is not a floor member", prompt)
-            self.assertIn("Use `defer` for a feasible zero-allocation candidate", prompt)
-            self.assertIn("Use `one_tranche` for exactly one fixed resource block", prompt)
+            self.assertIn("`conditional` records a named start condition", prompt)
+            self.assertIn("`allocation_ledger` contains exactly one posture per candidate", prompt)
+            self.assertIn("`candidate`, `defer`, and `stop` carry none", prompt)
+            self.assertIn("Lite uses `one_action`, `one_tranche`, or `until_named_checkpoint`", prompt)
 
             situated_prompt = " ".join(
                 (run_dir / "situated-agent-prompt.md").read_text(encoding="utf-8").split()
             )
             for phrase in (
-                "a reranking trigger alone does not make the allocation conditional",
-                "merely reusable baseline is not a floor member",
-                "Use `defer` for a feasible zero-allocation candidate",
-                "Use `one_tranche` for exactly one fixed resource block",
+                "`conditional` records a named start condition",
+                "`allocation_ledger` contains exactly one posture per candidate",
+                "`candidate`, `defer`, and `stop` carry none",
+                "Lite uses `one_action`, `one_tranche`, or `until_named_checkpoint`",
             ):
                 self.assertIn(phrase, situated_prompt)
 
@@ -437,7 +487,7 @@ class SraContextCalibrationTests(unittest.TestCase):
                 .split()
             )
             self.assertIn(
-                "Use `one_tranche` for exactly one fixed resource block",
+                "Lite uses `one_action`, `one_tranche`, or `until_named_checkpoint`",
                 reconciliation_prompt,
             )
 
@@ -451,7 +501,7 @@ class SraContextCalibrationTests(unittest.TestCase):
             data = template_data()
             data["candidates"][0]["depends_on"] = ["payment-validation"]
             data["candidates"][1]["unlocks"] = ["page-polish"]
-            data["candidates"][2]["substitutes_for"] = ["page-polish"]
+            data["candidates"][1]["substitutes_for"] = ["page-polish"]
             run_dir = prepare_run(Path(tmp), data)
             packet = json.loads(
                 (run_dir / "challenge-packet.json").read_text(encoding="utf-8")
@@ -526,7 +576,7 @@ class SraContextCalibrationTests(unittest.TestCase):
             run_dir = prepare_run(Path(tmp), data)
             packet = json.loads((run_dir / "coverage-packet.json").read_text(encoding="utf-8"))
             judgment = {
-                "schema_version": "sra.coverage-judgment.v0.2",
+                "schema_version": "sra.coverage-judgment.v0.3",
                 "stage": "coverage",
                 "packet_hash": packet["packet_hash"],
                 "outcome": "packet_incomplete",
@@ -589,7 +639,7 @@ class SraContextCalibrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = prepare_run(Path(tmp))
             path = Path(tmp) / "fake.json"
-            write_json(path, {"schema_version": "sra.reconciliation-judgment.v0.2"})
+            write_json(path, {"schema_version": "sra.reconciliation-judgment.v0.3"})
             result = run_script(RECORD, "--dir", str(run_dir), "--stage", "reconciliation", "--input", str(path))
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("reconciliation is not pending", result.stderr)
@@ -621,10 +671,10 @@ class SraContextCalibrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = prepare_run(Path(tmp))
             judgment = build_challenge_judgment(run_dir)
-            judgment["next_tranche"]["challenge_id"] = "page-polish"
+            judgment["next_tranche"]["target_id"] = "page-polish"
             result = record_stage(run_dir, "challenge", judgment)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("next_tranche.challenge_id must reference", result.stderr)
+            self.assertIn("next_tranche.target_id must reference", result.stderr)
 
     def test_context_contract_limits_mechanical_identity_checks_to_structured_fields(self):
         text = " ".join(CONTEXT_RESOURCE.read_text(encoding="utf-8").split())
@@ -633,9 +683,10 @@ class SraContextCalibrationTests(unittest.TestCase):
             "every identifier-bearing judgment field uses only the packet's aliases",
             "a prose collision is not evidence of hidden-context access",
             "Prose remains Agentic reasoning",
-            "the current floor and maintenance sets include only nonzero use",
-            "one fixed resource block is `one_tranche`",
-            "Workflow validates and compares the resulting fields",
+            "the allocation ledger contains exactly one posture per candidate",
+            "`floor` and `maintenance` carry nonzero current allocation",
+            "Lite authorizes only `one_action`, `one_tranche`, or `until_named_checkpoint`",
+            "Workflow compares only stable fields",
             "each `state_considerations` item single-kind",
             "output schema exposes this mapping before generation",
         ):

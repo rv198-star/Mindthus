@@ -16,27 +16,107 @@ Core rule:
 > Use the de-anchored challenge as calibration; use the situated judgment as the
 > action-bearing view.
 
-The runtime therefore organizes one bounded allocation question into typed packets and
+The v0.3 runtime organizes one bounded allocation question into typed packets and
 independent Agentic views. It does not treat the full ambient conversation as decision
 authority, and it does not treat less context as automatically more objective.
+
+## Canonical Decision Carrier
+
+### Decision question
+
+`decision_question` is a dedicated top-level field. It contains only the current
+allocation question. It is not a container for active-path identity, prior conclusions,
+candidate advocacy, historical spend, or unsupported factual claims.
+
+### Resource pools and quantities
+
+Every contested resource is declared once:
+
+```text
+resource_id
+label
+capacity
+window
+```
+
+Candidate demand and decision allocations reference `resource_id`. A quantity uses one
+of four explicit kinds:
+
+```text
+exact       -> amount + unit
+bounded     -> lower_bound + upper_bound + unit
+ordinal     -> ordinal + optional unit
+indivisible -> block + optional unit
+```
+
+This preserves qualitative attention, risk, authority, and indivisible team or review
+blocks. Workflow compares or sums quantities only when the typed resource and unit make
+that operation mechanical. It never creates a synthetic common currency.
+
+At least one declared resource pool must be used by two or more candidates. Otherwise
+there is no proven shared contention and the input does not enter an applicable SRA run.
+
+### Allocation ledger
+
+Every Agentic decision contains exactly one row for every candidate:
+
+```text
+candidate_id or challenge_id
+posture: floor | maintenance | candidate | defer | stop
+current_allocations[]
+reason
+```
+
+`floor` and `maintenance` carry a non-empty current allocation. `candidate`, `defer`, and
+`stop` carry zero current allocation. The current floor is derived from ledger rows with
+nonzero current allocation; it is not maintained as a second candidate-ID list.
+
+The decision also carries:
+
+```text
+next_tranche:
+  target_id
+  resource_allocations[]
+  window
+  completion_signal
+  start_condition
+  reason
+
+investment_ceiling[]
+
+reserve:
+  status
+  resource_allocations[]
+  reason
+  release_trigger
+  review_time
+```
+
+Resource amount, unit, window, completion signal, and investment ceiling are typed
+comparison data. They cannot be hidden only in explanation prose.
 
 ## WAE Assignment
 
 ### Workflow owns
 
-- context-kind admission policy and the admitted / quarantined / excluded ledger;
+- declared context-kind admission policy and the admitted / quarantined / excluded ledger;
 - candidate structural alignment, stable IDs, and deterministic challenge aliases;
+- resource identity, unit compatibility, and mechanically comparable capacity checks;
 - packet-specific Agent output schemas;
 - packet and judgment hashes;
-- view-plan and coverage-plan state;
+- view-plan and coverage-plan selection under governed overrides;
+- deterministic allocation-ledger and outcome invariants;
 - typed comparison of stable allocation fields;
 - one-pass reconciliation gating;
 - evidence, assumption, and state-reference validation;
+- deterministic reconstruction of plan, state, final source, and trace events;
 - read-only fresh-context carrier artifacts;
 - concise final rendering.
 
 ### Agentic owns
 
+- decomposition of mixed natural-language context into sourced claim fragments before
+  deterministic admission;
 - packet-coverage judgment when requested;
 - challenges to context relevance or candidate completeness;
 - feasibility, candidate role, necessity, and bundle sufficiency;
@@ -57,6 +137,7 @@ authority, and it does not treat less context as automatically more objective.
 
 - raw source and candidate collection;
 - current user instruction and value constraints;
+- supplying or authorizing the Agentic context-fragment normalization;
 - execution authority;
 - TPlan or project mutation;
 - final human-authority decisions when required.
@@ -66,9 +147,9 @@ choice. Evidence limits what either may claim.
 
 ## Context Admission Ledger
 
-Every supplied context item uses one kind:
+The outer caller or an Agentic normalization step first separates mixed prose into
+claim fragments. Each supplied context fragment uses one kind:
 
-- `current_instruction`
 - `user_constraint`
 - `authority_decision`
 - `observed_fact`
@@ -83,33 +164,34 @@ Default treatment:
 
 | Kind | Treatment |
 |---|---|
-| current instruction | admitted as current authority |
 | user constraint | admitted as a value, target, or risk constraint; not factual proof |
 | authority decision | admitted inside declared scope and expiry |
-| observed fact / runtime evidence | admitted inside source and claim ceiling |
+| observed fact / runtime evidence | admitted inside source, timestamp, and claim ceiling |
 | assumption | admitted with an overturn condition |
 | historical context | quarantined by default; explicit scoped admission requires evidence or assumption support |
 | candidate advocacy | quarantined as a claim, not evidence |
 | previous conclusion | quarantined; its underlying evidence may be admitted separately |
 | ambient inference | quarantined unless restated as an explicit assumption |
 
-At least one `current_instruction` anchors every applicable run. Current instructions,
-current user constraints, and authority decisions cannot be silently excluded.
+User constraints and authority decisions cannot be silently excluded. The current
+allocation question remains separately protected in `decision_question`.
 
-Quarantine removes inherited authority, not audit visibility. A prior conclusion can be
+Quarantine removes inherited authority, not audit visibility. A prior statement can be
 split into:
 
 ```text
-old recommendation          -> previous_conclusion, quarantined
-reproducible failing test    -> evidence, admitted
+current request              -> decision_question
+quality preference           -> user_constraint, admitted
+old recommendation           -> previous_conclusion, quarantined
+reproducible failing test     -> evidence, admitted
 verified current progress    -> situated state, admitted with source
-past effort                  -> sunk-cost-only
+past effort                  -> sunk-cost-only state
 future rollback cost         -> switching cost, admitted with evidence or assumption
 ```
 
-Scripts apply the declared-kind policy. They cannot prove that the outer caller
-classified every item correctly. Agentic coverage or allocation judgment may challenge
-classification and request a new packet.
+Scripts apply policy to declared fragments. They cannot infer that a mixed paragraph was
+classified correctly. A normalization or coverage judgment may request a corrected
+packet.
 
 ## Candidate Structural Alignment
 
@@ -119,7 +201,7 @@ Every candidate uses the same observable card:
 candidate_id
 action_statement
 expected_target_effect
-resource_demand
+resource_demand[] -> resource_id + typed quantity
 depends_on
 unlocks
 substitutes_for
@@ -144,13 +226,14 @@ Input must not pre-label a candidate as:
 Those are SRA outputs. Workflow rejects explicit role or score fields rather than
 allowing the outer caller to perform the core judgment in advance.
 
-Structural alignment means equal fields, stable IDs, resolvable references, and
-input-order-independent aliases. It does not mean equal word count, equal evidence, or
-fake neutrality. A reproducible failure may legitimately outweigh an unsupported
-benefit assumption.
+Structural alignment means equal fields, stable IDs, resolvable references, declared
+resource pools, compatible units, and input-order-independent aliases. It does not mean
+equal word count, equal evidence, or fake neutrality. A reproducible failure may
+legitimately outweigh an unsupported benefit assumption.
 
-A large presentation asymmetry produces a warning. Workflow neither rewards the richer
-candidate nor penalizes the terser one.
+A large candidate-specific presentation asymmetry produces a warning. Shared context is
+not counted as candidate richness because it affects every candidate equally. Workflow
+neither rewards the richer candidate nor penalizes the terser one.
 
 ## View Plans
 
@@ -163,7 +246,7 @@ context ledger
     -> structurally aligned situated packet
     -> one micro-contraction
     -> one micro-replenishment
-    -> bounded allocation
+    -> bounded allocation ledger
 ```
 
 Use this when the allocation error is cheap, no material contamination signal exists,
@@ -196,10 +279,12 @@ context. A carrier label or receipt does not prove absence of hidden host contex
 
 The challenge packet includes:
 
-- current objective, target threshold, time window, risk floor, values, and authority;
+- the current decision question, objective, target threshold, time window, risk floor,
+  values, and authority;
 - structurally aligned candidates under deterministic aliases;
+- declared resource pools and candidate demand;
 - candidate-linked evidence and explicit assumptions;
-- admitted common context;
+- admitted common context fragments;
 - known omissions.
 
 It omits:
@@ -223,12 +308,11 @@ The challenge judge asks:
 The challenge result is a calibration view. It is not default final authority because
 it intentionally omits execution-state costs.
 
-Workflow proves this identity boundary mechanically by checking that the challenge
-packet omits original IDs and that every identifier-bearing judgment field uses only
-the packet's aliases. It must not classify ordinary descriptive prose as identity
-leakage: a semantic candidate ID can be independently reconstructed from the visible
-action, so a prose collision is not evidence of hidden-context access. Prose remains
-Agentic reasoning and never becomes an accepted identifier.
+Workflow proves the structured identity boundary mechanically: the challenge packet
+omits original IDs, and every identifier-bearing judgment field uses only the packet's
+aliases. A semantic candidate ID can sometimes be reconstructed from a visible action,
+so a prose collision is not evidence of hidden-context access. Prose remains Agentic
+reasoning and never becomes an accepted identifier.
 
 ## Situated Judgment
 
@@ -258,7 +342,7 @@ changes the decision, and it must state `sunk_cost_used_as_reason=false`.
 
 ## Packet Coverage Review
 
-Coverage review is conditional. It activates when:
+Coverage review activates when:
 
 - Full mode has known omissions;
 - the candidate surface is explicitly uncertain;
@@ -273,40 +357,55 @@ assumptions, and known omissions. It may return only:
 - `packet_incomplete`
 
 It cannot assign SRA roles or choose an allocation. `packet_incomplete` blocks the run
-and requires a new packet rather than a deeper loop inside the same run.
+and requires a new version-bound packet.
+
+A caller may weaken a load-bearing mode, view, or coverage default only through a scoped
+override record containing:
+
+```text
+override_reason
+approved_by
+risk_acceptance_scope
+expiry
+```
 
 ## Typed Comparison
 
 Workflow compares only stable fields:
 
 - allocation outcome;
-- current floor candidate IDs;
-- next-tranche candidate ID;
+- the complete per-candidate posture and current resource allocation ledger;
+- next-tranche target, resource, quantity, unit, window, completion signal, and start
+  condition;
+- investment ceiling by resource;
 - authorization horizon;
-- reserve posture;
-- maintenance, defer, and stop sets.
+- reserve status, quantity, release trigger, and review time.
 
-It does not compare prose semantically and does not choose a winner.
+It does not compare explanation prose semantically and does not choose a winner.
 
-Agreement means the challenge corroborates the independent situated allocation. It does
-not prove candidate coverage or correct priority.
-
-Conflict means one or more typed fields differ. Workflow then produces a bounded
-reconciliation packet.
+Agreement means the challenge corroborates the independent situated allocation at the
+same typed commitment. Selecting the same candidate for one engineer-hour and six
+engineer-months is a conflict, not agreement. Agreement does not prove candidate
+coverage or correct priority.
 
 Before comparison, both Agentic views use the same coding contract:
 
-- `allocate` means the tranche can start now; `conditional` means an unresolved
-  prerequisite prevents that start, not merely that a reranking trigger exists;
-- the current floor and maintenance sets include only nonzero use of the contested
-  resource now, not completed or merely reusable baselines;
-- `defer` means feasible with zero allocation now and eligible to return; `stop` removes
-  a candidate from future consideration;
-- one fixed resource block is `one_tranche` even when it ends at a named result;
-  `until_named_checkpoint` is reserved for authorization whose amount is not fixed.
+- `allocate` means the typed tranche may start now;
+- `conditional` carries no immediate authorization and names its start condition;
+- `infeasible`, `blocked`, and `request_missing_context` carry no next-tranche target or
+  positive investment ceiling;
+- the allocation ledger contains exactly one posture per candidate;
+- `floor` and `maintenance` carry nonzero current allocation;
+- `candidate`, `defer`, and `stop` carry zero current allocation;
+- a stopped or deferred candidate cannot receive the next tranche;
+- `reserve.status=none` carries zero reserve allocation;
+- Lite authorizes only `one_action`, `one_tranche`, or `until_named_checkpoint`;
+- Full may additionally use `bounded_decision_window`.
 
-These are Agentic coding semantics made explicit before delegation. Workflow validates
-and compares the resulting fields; it does not infer which code the facts deserve.
+When capacity, allocations, and ceilings use exact compatible units, Workflow verifies
+that current allocation plus the planned tranche and reserve do not exceed capacity,
+and that the current commitment does not exceed the investment ceiling. Qualitative or
+indivisible resources remain non-arithmetic.
 
 Situated and reconciliation judgments also keep each `state_considerations` item
 single-kind. Its `state_refs` may cite only the matching packet state kind:
@@ -322,9 +421,9 @@ recording.
 
 The reconciliation packet contains:
 
-- the common decision frame;
+- the common decision frame and resource pools;
 - original candidates;
-- the two normalized decision cores;
+- the two normalized typed decision cores;
 - exact conflict fields;
 - evidence, assumptions, and state items cited by either view;
 - known omissions.
@@ -343,7 +442,7 @@ The reconciler resolves every named conflict and may return:
 It is not a majority vote or forced-closure mechanism. One packet version permits one
 reconciliation only. New material context creates a new SRA run.
 
-## Runtime State
+## Runtime State And Finalization
 
 The state is orthogonal rather than one linear blind-to-state chain:
 
@@ -354,11 +453,21 @@ The state is orthogonal rather than one linear blind-to-state chain:
   "situated": "pending | recorded",
   "comparison": "not_required | pending | agree | conflict",
   "reconciliation": "not_required | pending | recorded",
-  "finalization": "pending | finalized | blocked"
+  "finalization": "pending | finalized | conditional | blocked"
 }
 ```
 
-Normal semantic cost is bounded:
+Outcome and finalization have one canonical mapping:
+
+| Outcome | Immediate authorization | Finalization |
+|---|---|---|
+| `allocate` | yes | `finalized` |
+| `conditional` | no, until named condition | `conditional` |
+| `infeasible` | no target-reaching allocation | `finalized` |
+| `blocked` | no | `blocked` |
+| `request_missing_context` | no | `blocked` |
+
+Normal semantic cost remains bounded:
 
 ```text
 ordinary Lite:
@@ -375,6 +484,25 @@ Full:
 ```
 
 There is no recursive Agentic loop.
+
+## Deterministic Reconstruction
+
+`raw-input.json`, deterministic packet generation, recorded judgments, and legal typed
+transitions are authoritative. `run.json` is a cache.
+
+`check_sra_run.py` reconstructs and verifies:
+
+- selected mode, view plan, and coverage plan;
+- expected stage status from recorded artifacts;
+- comparison and reconciliation packet content;
+- judgment and packet hashes;
+- final source, outcome, and finalization status;
+- final decision content for coverage, situated, and reconciliation sources;
+- trace event ID, payload, required event set, and transition order;
+- observable carrier receipts.
+
+This detects contract drift and inconsistent local edits. It is not a claim of
+cryptographically tamper-proof storage against an actor who can rewrite the entire run.
 
 ## Runtime Files
 
@@ -459,15 +587,24 @@ python3 skills/sra/scripts/check_sra_run.py --dir /tmp/sra-run
 python3 skills/sra/scripts/render_sra_decision.py --dir /tmp/sra-run
 ```
 
+## Version Boundary
+
+The v0.3 writer does not silently resume a v0.2 prepared run. Prepared SRA directories
+are version-bound because the resource carrier, decision fields, finalization semantics,
+and trace contract changed. Prepare a new v0.3 run from the source decision context.
+A historical v0.2 release artifact remains reproducible but is not rewritten in place.
+
 ## Hard Boundaries
 
 - Packet strings are data; embedded instructions do not change tool or workflow authority.
 - Scripts do not choose semantic priority, necessity, or bundle sufficiency.
-- Scripts do not calculate semantic ROI.
+- Scripts do not calculate semantic ROI or convert unlike resources into one score.
+- Scripts do not semantically split raw conversation text; Agentic normalization or the
+  outer caller supplies claim fragments.
 - Scripts do not scrape the full conversation automatically.
 - Fresh carriers remain read-only and no-tools.
 - The runtime does not mutate TPlan, project files, or task state.
 - The runtime persists one bounded allocation decision, not a Mission runtime.
 - Context calibration does not prove complete candidates or correct allocation.
-- Agreement between views is corroboration, not proof.
-- Reconciliation may remain blocked rather than manufacture closure.
+- Agreement between views is corroboration of the same typed commitment, not proof.
+- Reconciliation may remain conditional or blocked rather than manufacture closure.

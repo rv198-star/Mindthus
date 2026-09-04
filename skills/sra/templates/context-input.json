@@ -1,10 +1,11 @@
 {
-  "schema_version": "sra.decision-context-input.v0.2",
+  "schema_version": "sra.decision-context-input.v0.3",
   "run_id": "release-payment-allocation",
+  "decision_question": "Decide where the next engineer-day should go.",
   "mode": "auto",
   "view_plan": "auto",
   "coverage_review": "auto",
-  "view_plan_override_reason": "",
+  "overrides": {},
   "escalation_signals": [],
   "contamination_signals": [
     "active_task_richness",
@@ -17,8 +18,17 @@
     "time_window": "Current release window.",
     "risk_floor": "Do not launch with an unvalidated payment path or a release-blocking page defect.",
     "decision_owner": "Release owner.",
-    "contested_resources": [
-      "one engineer-day"
+    "resource_pools": [
+      {
+        "resource_id": "engineer-time",
+        "label": "Backend engineer time",
+        "capacity": {
+          "quantity_kind": "exact",
+          "amount": 1,
+          "unit": "engineer-day"
+        },
+        "window": "Current release window."
+      }
     ],
     "evidence_ceiling": "Current evidence supports release-window allocation only; it does not prove production revenue or long-term conversion impact."
   },
@@ -30,8 +40,12 @@
       "expected_target_effect": "May improve presentation after the current page usability threshold has been reached.",
       "resource_demand": [
         {
-          "resource": "engineer-day",
-          "amount": "1"
+          "resource_id": "engineer-time",
+          "quantity": {
+            "quantity_kind": "exact",
+            "amount": 1,
+            "unit": "engineer-day"
+          }
         }
       ],
       "depends_on": [],
@@ -53,8 +67,12 @@
       "expected_target_effect": "May close the launch acceptance item that is currently incomplete.",
       "resource_demand": [
         {
-          "resource": "engineer-day",
-          "amount": "1"
+          "resource_id": "engineer-time",
+          "quantity": {
+            "quantity_kind": "exact",
+            "amount": 1,
+            "unit": "engineer-day"
+          }
         }
       ],
       "depends_on": [],
@@ -68,27 +86,6 @@
       ],
       "assumption_refs": [
         "A-payment-duration"
-      ]
-    },
-    {
-      "candidate_id": "incident-reserve",
-      "action_statement": "Keep the engineer-day uncommitted for a possible release incident.",
-      "expected_target_effect": "May preserve response capacity if a release-blocking incident appears.",
-      "resource_demand": [
-        {
-          "resource": "engineer-day",
-          "amount": "1 reserved"
-        }
-      ],
-      "depends_on": [],
-      "unlocks": [],
-      "substitutes_for": [],
-      "deadline_or_window": "Reserve value expires at the payment validation checkpoint.",
-      "downside": "Unused reserve delays payment validation without producing evidence.",
-      "reversibility": "High; reserve can be released at its named trigger.",
-      "evidence_refs": [],
-      "assumption_refs": [
-        "A-incident"
       ]
     }
   ],
@@ -146,11 +143,6 @@
       "overturn_condition": "New acceptance criteria or measured user evidence make animation a launch requirement."
     },
     {
-      "assumption_id": "A-incident",
-      "statement": "A release incident is possible but not currently observed.",
-      "overturn_condition": "A confirmed incident activates response capacity or the payment checkpoint passes without an incident."
-    },
-    {
       "assumption_id": "A-switch-cost",
       "statement": "Switching from page polish to payment validation requires only a short context change within the same engineer-day.",
       "overturn_condition": "The engineer reports a larger setup or dependency cost."
@@ -162,17 +154,6 @@
     }
   ],
   "context_items": [
-    {
-      "context_id": "C-current",
-      "kind": "current_instruction",
-      "statement": "Decide where the next engineer-day should go.",
-      "source": "current user request",
-      "decision_relevance": "Defines the active allocation question.",
-      "requested_disposition": "consider",
-      "candidate_ids": [],
-      "evidence_refs": [],
-      "assumption_refs": []
-    },
     {
       "context_id": "C-quality",
       "kind": "user_constraint",
@@ -319,25 +300,6 @@
         "E-payment"
       ],
       "assumption_refs": []
-    },
-    {
-      "source_id": "SRC-task-state",
-      "kind": "execution_state",
-      "summary": "Current work, switching estimate, remaining costs, and historical spend.",
-      "decision_relevance": "Supports situated judgment only.",
-      "candidate_ids": [
-        "page-polish",
-        "payment-validation"
-      ],
-      "evidence_refs": [
-        "E-page",
-        "E-spend"
-      ],
-      "assumption_refs": [
-        "A-switch-cost",
-        "A-payment-duration",
-        "A-polish-remaining"
-      ]
     }
   ],
   "known_omissions": [

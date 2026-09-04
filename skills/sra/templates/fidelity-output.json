@@ -1,17 +1,15 @@
 {
-  "schema_version": "sra-fidelity-v0.1",
+  "schema_version": "sra-fidelity-v0.2",
   "method": "SRA",
   "entry_outcome": "lite",
   "plain_language_conclusion": "Stop visual polish for this tranche and switch the engineer-day to payment validation; keep the page on a release-blocking-defect-only maintenance line.",
-  "allocation_action": "switch",
-  "allocation_frame": {
-    "parent_objective": "Launch a purchasable product page in the current release window.",
-    "target_threshold": "The page is usable and the payment path is validated for launch.",
-    "time_window": "Current release window.",
-    "risk_floor": "Do not launch with an unvalidated payment path or a release-blocking page defect.",
-    "decision_owner": "Release owner.",
-    "contested_resource": "One engineer-day.",
-    "evidence_ceiling": "The page meets the current usability threshold; payment validation remains incomplete. This does not prove production revenue or long-term conversion impact."
+  "runtime_decision_ref": {
+    "schema_version": "sra.final-decision.v0.3",
+    "artifact_path": ".sra/release-payment-allocation/final-decision.json",
+    "artifact_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "allocation_outcome": "allocate",
+    "finalization_status": "finalized",
+    "authorization_horizon": "one_tranche"
   },
   "required_judgment_moves": {
     "candidate_horizon_probe": {
@@ -72,7 +70,7 @@
       "status": "addressed",
       "finding": "Animation polish is explicitly deferred; page maintenance is limited to release-blocking defects.",
       "failure_criteria_response": "Displaced work is visible rather than silently remaining active.",
-      "evidence_surface": "Updated allocation decision."
+      "evidence_surface": "Canonical v0.3 allocation ledger and reserve record."
     },
     "rerank_trigger": {
       "status": "addressed",
@@ -92,21 +90,5 @@
       "failure_criteria_response": "The output does not claim universal priority accuracy, optimal ROI, or future revenue improvement.",
       "evidence_surface": "Current acceptance criteria and explicit uncertainty statement."
     }
-  },
-  "lite_decision": {
-    "considered_candidates": [
-      "Continue animation polish.",
-      "Switch to payment validation.",
-      "Maintain the page for release-blocking defects only."
-    ],
-    "current_floor": "Keep the product page at release-blocking-defect-only maintenance; animation polish is outside the current target floor.",
-    "next_tranche": "Allocate one engineer-day to payment validation and produce a reproducible result.",
-    "investment_ceiling": "One engineer-day before reranking.",
-    "authorization_horizon": "one_tranche",
-    "displaced_work": [
-      "Defer animation polish.",
-      "Maintain the page only for release-blocking defects."
-    ],
-    "rerank_trigger": "Payment validation passes or fails with a new blocker, or a release-blocking page defect appears."
   }
 }

@@ -1,50 +1,120 @@
 {
-  "schema_version": "sra.reconciliation-judgment.v0.2",
+  "schema_version": "sra.reconciliation-judgment.v0.3",
   "stage": "reconciliation",
   "packet_hash": "COPY_FROM_RECONCILIATION_PACKET",
   "allocation_outcome": "conditional",
   "conflict_resolutions": [
     {
-      "field": "COPY_CONFLICT_FIELD",
-      "resolution": "The cited execution-state constraint changes the immediate tranche without granting historical spend any authority.",
-      "evidence_refs": [
-        "COPY_RECONCILIATION_EVIDENCE_ID"
-      ],
+      "field": "COPY_CONFLICT_FIELD_1",
+      "resolution": "The admitted execution state determines the target-preserving current allocation ledger.",
+      "evidence_refs": [],
       "assumption_refs": [],
-      "state_refs": [
-        "COPY_RECONCILIATION_STATE_ID"
+      "state_refs": []
+    },
+    {
+      "field": "COPY_CONFLICT_FIELD_2",
+      "resolution": "The planned payment tranche may start only after the named prerequisite is verified.",
+      "evidence_refs": [],
+      "assumption_refs": [],
+      "state_refs": []
+    }
+  ],
+  "candidate_assessments": [
+    {
+      "candidate_id": "payment-validation",
+      "feasibility": "conditional",
+      "candidate_role": "threshold_essential",
+      "contraction_result": "retained",
+      "first_break_point": "Removing validation leaves the launch threshold unsupported.",
+      "evidence_refs": [
+        "E-payment"
+      ],
+      "assumption_refs": [
+        "A-payment-duration"
+      ]
+    },
+    {
+      "candidate_id": "page-polish",
+      "feasibility": "feasible",
+      "candidate_role": "value_expanding",
+      "contraction_result": "removed",
+      "first_break_point": "Removing the next polish tranche does not change launch acceptance.",
+      "evidence_refs": [
+        "E-page"
+      ],
+      "assumption_refs": [
+        "A-polish-value"
       ]
     }
   ],
-  "candidate_assessments": [],
   "state_considerations": [],
-  "current_floor": [],
+  "allocation_ledger": [
+    {
+      "candidate_id": "page-polish",
+      "posture": "maintenance",
+      "current_allocations": [
+        {
+          "resource_id": "engineer-time",
+          "quantity": {
+            "quantity_kind": "exact",
+            "amount": 0.1,
+            "unit": "engineer-day"
+          }
+        }
+      ],
+      "reason": "Only release-blocking page defects receive maintenance during this tranche."
+    },
+    {
+      "candidate_id": "payment-validation",
+      "posture": "candidate",
+      "current_allocations": [],
+      "reason": "Payment validation is the planned replenishment target."
+    }
+  ],
   "next_tranche": {
-    "candidate_id": "none",
-    "description": "No allocation is authorized until the named condition clears.",
-    "reason": "The two independent views expose a material unresolved conflict."
+    "target_id": "payment-validation",
+    "resource_allocations": [
+      {
+        "resource_id": "engineer-time",
+        "quantity": {
+          "quantity_kind": "exact",
+          "amount": 0.9,
+          "unit": "engineer-day"
+        }
+      }
+    ],
+    "window": "Current release window.",
+    "completion_signal": "A reproducible payment validation result.",
+    "start_condition": "The named execution-state prerequisite is verified complete.",
+    "reason": "The conflict packet supports a planned tranche but not an immediate start."
   },
-  "investment_ceiling": "No additional growth allocation before the named evidence condition.",
+  "investment_ceiling": [
+    {
+      "resource_id": "engineer-time",
+      "quantity": {
+        "quantity_kind": "exact",
+        "amount": 1,
+        "unit": "engineer-day"
+      }
+    }
+  ],
   "authorization_horizon": "one_action",
-  "maintenance": [],
   "reserve": {
     "status": "none",
-    "candidate_id": "none",
+    "resource_allocations": [],
     "reason": "No reserve posture is supported by the conflict packet.",
-    "release_trigger": "Resolve the named conflict.",
-    "review_time": "Next SRA run or evidence event."
+    "release_trigger": "Resolve the named prerequisite.",
+    "review_time": "Next SRA evidence event."
   },
-  "defer": [],
-  "stop": [],
   "rerank_triggers": [
-    "The missing evidence or state constraint is resolved."
+    "The execution-state prerequisite is resolved."
   ],
   "missing_information": [
-    "COPY_MISSING_CONTEXT_IF_ANY"
+    "Verification of the named execution-state prerequisite."
   ],
   "state_refs": [],
   "evidence_refs": [],
   "assumption_refs": [],
   "sunk_cost_used_as_reason": false,
-  "claim_ceiling": "Reconciliation is limited to the named conflict and may remain blocked."
+  "claim_ceiling": "Reconciliation is limited to the named typed conflicts and may remain blocked."
 }

@@ -26,6 +26,7 @@ from sra_runtime import (
     prompt_for_situated,
     save_run_state,
     situated_output_schema,
+    initial_statuses,
     load_json,
     write_json,
 )
@@ -152,14 +153,7 @@ def prepare(input_path: Path, run_dir: Path) -> dict[str, object]:
         )
     )
 
-    statuses = {
-        "coverage": "pending" if built["coverage_plan"] == "required" else "not_required",
-        "challenge": "pending" if built["view_plan"] == "dual_view" else "not_required",
-        "situated": "pending",
-        "comparison": "pending" if built["view_plan"] == "dual_view" else "not_required",
-        "reconciliation": "not_required",
-        "finalization": "pending",
-    }
+    statuses = initial_statuses(built["view_plan"], built["coverage_plan"])
     state = {
         "schema_version": RUN_SCHEMA,
         "run_id": raw_input["run_id"],

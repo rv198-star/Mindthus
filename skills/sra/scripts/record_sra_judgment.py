@@ -29,6 +29,7 @@ from sra_runtime import (
     receipt_record,
     reconciliation_output_schema,
     run_check,
+    finalization_status_for_outcome,
     save_run_state,
     validate_challenge_judgment,
     validate_coverage_judgment,
@@ -95,18 +96,27 @@ def _write_judgment(run_dir: Path, stage: str, judgment: dict[str, Any]) -> str:
     return digest_data(judgment)
 
 
+def _finalization_event_type(status: str) -> str:
+    return {
+        "finalized": "run_finalized",
+        "conditional": "run_conditional",
+        "blocked": "run_blocked",
+    }[status]
+
+
 def _finalize(
     run_dir: Path,
     state: dict[str, Any],
     *,
     source: str,
     decision: dict[str, Any],
-    blocked: bool = False,
-) -> None:
-    state["statuses"]["finalization"] = "blocked" if blocked else "finalized"
+) -> str:
+    status = finalization_status_for_outcome(str(decision.get("allocation_outcome")))
+    state["statuses"]["finalization"] = status
     final = create_final_decision(run_state=state, final_source=source, decision=decision)
     write_json(run_dir / "final-decision.json", final)
     state["paths"]["final_decision"] = str(run_dir / "final-decision.json")
+    return status
 
 
 def _write_reconciliation_surface(
@@ -163,16 +173,16 @@ def _advance_after_view(run_dir: Path, state: dict[str, Any]) -> str:
     if state["view_plan"] == "situated_only":
         if statuses["situated"] == "recorded" and statuses["finalization"] == "pending":
             situated = load_json(run_dir / "judgments" / "situated.json")
-            _finalize(run_dir, state, source="situated", decision=situated)
+            finalization = _finalize(run_dir, state, source="situated", decision=situated)
             append_jsonl(
                 run_dir / "trace.jsonl",
                 make_runtime_event(
                     state["run_id"],
-                    "run_finalized",
+                    _finalization_event_type(finalization),
                     {"source": "situated", "situated_judgment_hash": state["situated_judgment_hash"]},
                 ),
             )
-            return "Run finalized from the independent situated judgment."
+            return f"Run reached {finalization} from the independent situated judgment."
         return "Record the situated judgment."
 
     if statuses["challenge"] != "recorded" or statuses["situated"] != "recorded":
@@ -208,16 +218,16 @@ def _advance_after_view(run_dir: Path, state: dict[str, Any]) -> str:
     )
     if comparison["status"] == "agree":
         statuses["reconciliation"] = "not_required"
-        _finalize(run_dir, state, source="situated", decision=situated)
+        finalization = _finalize(run_dir, state, source="situated", decision=situated)
         append_jsonl(
             run_dir / "trace.jsonl",
             make_runtime_event(
                 state["run_id"],
-                "run_finalized",
+                _finalization_event_type(finalization),
                 {"source": "situated", "challenge_status": "corroborated"},
             ),
         )
-        return "Views agree; run finalized from the situated judgment with challenge corroboration."
+        return f"Views agree; run reached {finalization} from the situated judgment with challenge corroboration."
 
     base_packet = load_json(run_dir / "base-packet.json")
     situated_packet = load_json(run_dir / "situated-packet.json")
@@ -283,8 +293,7 @@ def record_coverage(
             run_dir,
             state,
             source="coverage",
-            decision=coverage_blocked_decision(judgment),
-            blocked=True,
+            decision=coverage_blocked_decision(judgment, packet),
         )
         append_jsonl(
             run_dir / "trace.jsonl",
@@ -411,7 +420,7 @@ def record_reconciliation(
     state["reconciliation_judgment_hash"] = judgment_hash
     state["statuses"]["reconciliation"] = "recorded"
     _record_carrier(state, stage="reconciliation", carrier=carrier, receipt=receipt)
-    _finalize(run_dir, state, source="reconciliation", decision=judgment)
+    finalization = _finalize(run_dir, state, source="reconciliation", decision=judgment)
     append_jsonl(
         run_dir / "trace.jsonl",
         make_runtime_event(
@@ -424,7 +433,7 @@ def record_reconciliation(
         run_dir / "trace.jsonl",
         make_runtime_event(
             state["run_id"],
-            "run_finalized",
+            _finalization_event_type(finalization),
             {"source": "reconciliation", "judgment_hash": judgment_hash},
         ),
     )
@@ -434,6 +443,7 @@ def record_reconciliation(
         "stage": "reconciliation",
         "judgment_hash": judgment_hash,
         "allocation_outcome": judgment["allocation_outcome"],
+        "finalization": finalization,
         "next_action": "Run check_sra_run.py and render_sra_decision.py.",
     }
 
