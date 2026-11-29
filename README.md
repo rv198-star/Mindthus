@@ -128,16 +128,16 @@ Host 根据自然语言自行发现并唤起 Mindthus 属于 **best-effort** 能
 
 优先安装插件包；插件不可用或需要 portable skills 时，再安装 skills 包。
 
-当前已发布 Stable 是 `v1.17.3`。纯文档与派工契约收敛，零脚本、零 Hook 改动：明确 Owner 与 Worker（含只读审计席）两类默认职责与红线；首份派工单显式声明唯一反馈路径与 strict/bounded 二选一自决档位；收件箱仅走上行，换人仅用于报错、不可用或压缩后退化。
+当前已发布 Stable 是 `v1.17.4`。新增收件箱目标锚定：主会话可把核心目标登记到 dispatch-local/goals/，done 处理掉指给它的最后一条待处理交付、收件箱真正清空时会回一行提醒——写明没有待办时结束回合就是正确的等待方式、新反馈到达会自动开启新回合；goal rest 必填恢复条件，职责行明确禁止一切主动轮询。Stop Hook 在本来要拦的回合附当前目标与职责行，目标未完成本身永远不拦。
 
 **怎么用**：普通 A/B/C 协同由 A 管目标和验收，B 实现、自测并交出固定版本，C 再独立审计。一次性选模派工可以只用 Dispatch；跨轮次返修、暂停或恢复则交给 TPlan。参见[两张图看懂实际分工、派工步骤和适用场景](docs/guides/tplan-and-dispatch.md)。
 
-改动经双 Python 版本跑通全部相关测试。详见 [v1.17.3 发布说明](docs/releases/v1.17.3.md)。
+机制经模拟行为实验验证并经双 Python 版本跑通全部相关测试。详见 [v1.17.4 发布说明](docs/releases/v1.17.4.md)。
 
 **升级与发行**：TPlan runtime generation 保持 `1.7.0`，已固定旧运行时的 Mission 继续使用原版本。Stop Hook 需要用户自行启用，方法见[收件箱与 Hook 说明](skills/codex-dispatch/references/inbox-and-hooks.md)。ROI Beta 已停止维护及后续发布，历史版本保留。本版提供 Stable 插件包、Skills 包及校验和。
 
-- Codex App / Codex CLI / Claude Code 支持插件：下载 `mindthus-plugins-1.17.3.tar.gz`。
-- 不使用插件、需要 OpenCode、或只想复制 skills 目录：下载 `mindthus-skills-1.17.3.tar.gz`。
+- Codex App / Codex CLI / Claude Code 支持插件：下载 `mindthus-plugins-1.17.4.tar.gz`。
+- 不使用插件、需要 OpenCode、或只想复制 skills 目录：下载 `mindthus-skills-1.17.4.tar.gz`。
 不要在同一个 client profile 里同时安装 plugin mode 和 skills-pack mode，除非你正在测试重复 discovery。
 
 ### 下载
@@ -146,22 +146,22 @@ Host 根据自然语言自行发现并唤起 Mindthus 属于 **best-effort** 能
 
 ```bash
 curl -L \
-  -o /tmp/mindthus-plugins-1.17.3.tar.gz \
-  "https://github.com/rv198-star/Mindthus/releases/download/v1.17.3/mindthus-plugins-1.17.3.tar.gz"
+  -o /tmp/mindthus-plugins-1.17.4.tar.gz \
+  "https://github.com/rv198-star/Mindthus/releases/download/v1.17.4/mindthus-plugins-1.17.4.tar.gz"
 rm -rf /tmp/mindthus-plugins
 mkdir -p /tmp/mindthus-plugins
-tar -xzf /tmp/mindthus-plugins-1.17.3.tar.gz -C /tmp/mindthus-plugins --strip-components=1
+tar -xzf /tmp/mindthus-plugins-1.17.4.tar.gz -C /tmp/mindthus-plugins --strip-components=1
 ```
 
 Skills 包，供 Codex skills-pack / Claude Code personal skills / OpenCode 使用：
 
 ```bash
 curl -L \
-  -o /tmp/mindthus-skills-1.17.3.tar.gz \
-  "https://github.com/rv198-star/Mindthus/releases/download/v1.17.3/mindthus-skills-1.17.3.tar.gz"
+  -o /tmp/mindthus-skills-1.17.4.tar.gz \
+  "https://github.com/rv198-star/Mindthus/releases/download/v1.17.4/mindthus-skills-1.17.4.tar.gz"
 rm -rf /tmp/mindthus-skills
 mkdir -p /tmp/mindthus-skills
-tar -xzf /tmp/mindthus-skills-1.17.3.tar.gz -C /tmp/mindthus-skills --strip-components=1
+tar -xzf /tmp/mindthus-skills-1.17.4.tar.gz -C /tmp/mindthus-skills --strip-components=1
 ```
 
 ### Codex Plugin Mode（推荐）
@@ -301,7 +301,7 @@ python3 scripts/log-fidelity-usage.py --help
 
 ## 版本与许可
 
-当前仓库版本：`v1.17.3`。完整变化请看 [CHANGELOG.md](CHANGELOG.md)，正式安装版见 [GitHub Releases](https://github.com/rv198-star/Mindthus/releases)。
+当前仓库版本：`v1.17.4`。完整变化请看 [CHANGELOG.md](CHANGELOG.md)，正式安装版见 [GitHub Releases](https://github.com/rv198-star/Mindthus/releases)。
 
 Mindthus uses AGPLv3 + commercial dual licensing.
 
