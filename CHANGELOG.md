@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## v1.17.4 — 收件箱目标锚定
+
+发布日期：2026-11-29。新增收件箱目标锚定（goal anchor）——会话级核心目标登记与回声提醒，并经模拟行为实验迭代修正。完整说明：[v1.17.4](docs/releases/v1.17.4.md)。
+
+- **goal 子命令**（PR #265）：`goal set/show/rest/resume/complete` 把会话的核心目标登记到 `dispatch-local/goals/<session>.json`；可选 `--role` / `--duty` 带出一行职责（owner/worker 有 canonical 行，coordinator/freeform 只显示自填）。
+- **done 回声**：处理掉本会话最后一条待处理交付、收件箱真正清空且目标仍开着时，done 输出提醒，并写明「没有待办时结束回合就是正确的等待方式，新反馈到达会自动开启新回合」（PR #265/#266）。
+- **Stop Hook 附行**：本来就要拦截的回合末尾附当前会话的 active 目标与职责行；目标未完成本身永远不拦。
+- **goal rest 必填恢复条件**（PR #266）：`rest --reason --wake`，恢复条件事件驱动优先；ROLE_DUTIES 职责行明确禁止一切主动轮询（wait_threads 盯线、sleep 巡查、定时自查）。
+- 机制经模拟行为实验验证：开放式主线+反馈打断对照下，回声引导出 rest+wake+结束回合的正确行为链。
+- TPlan runtime generation 保持 `1.7.0`。提供 plugins、skills 两份白名单归档及 `SHA256SUMS`。
+
+
 ## v1.17.3 — 会话角色边界与派工契约收敛
 
 发布日期：2026-11-27。纯文档与派工契约收敛，零脚本、零 Hook 改动。完整说明：[v1.17.3](docs/releases/v1.17.3.md)。
