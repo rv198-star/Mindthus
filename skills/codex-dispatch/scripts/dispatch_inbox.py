@@ -30,6 +30,15 @@ Operations:
 An event's stable identity is task / round / sender / event / revision
 (the attempt marker from the first brief).
 
+``goal`` is the optional session-scope anchor:
+``set`` / ``show`` / ``rest`` (one-line reason required) / ``resume`` /
+``complete`` store the session's core goal under
+``dispatch-local/goals/<session>.json``. When ``done`` empties the
+session's pending inbox and an active goal exists, the result carries a
+``goal_reminder`` so the session keeps steering by its goal instead of
+idling on an empty inbox. Goals are session-scoped and independent from
+task-level obligations.
+
 The inbox lives under the repository's *common* git dir so all worktrees
 share it, and it never enters the index. Because several sessions can
 share one repo, every event names its ``recipient`` session id: only
@@ -391,6 +400,9 @@ def done_event(root: Path, *, key: str, processor: str, force: bool,
         "key": key,
         "processed_at": event["processed_at"],
         "discharged_obligations": discharged,
+        "goal_reminder": _goal_echo(dispatch_dir.parent, processor=processor)
+        if dispatch_dir is not None
+        else None,
     }
 
 
@@ -584,6 +596,46 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="what was checked, e.g. wait_threads snapshot or read_thread result",
     )
 
+    goal = sub.add_parser(
+        "goal",
+        help="anchor this session's core goal (set/show/rest/resume/complete)",
+    )
+    goal_actions = goal.add_subparsers(dest="goal_action", required=True)
+    for action, helptext in (
+        ("set", "register or replace the session's core goal"),
+        ("show", "show the session's recorded goal"),
+        ("rest", "park the goal with a one-line reason"),
+        ("resume", "re-activate a resting goal"),
+        ("complete", "mark the goal reached; it exits"),
+    ):
+        action_parser = goal_actions.add_parser(action, help=helptext)
+        action_parser.add_argument(
+            "--base-dir", default=None,
+            help="override the root that holds dispatch-local/ (default: git common dir)",
+        )
+        action_parser.add_argument("--cwd", default=None)
+        action_parser.add_argument(
+            "--session", default=None,
+            help="session id the goal belongs to (default: CODEX_SESSION_ID or 'local')",
+        )
+        action_parser.add_argument("--json", action="store_true", dest="as_json")
+        if action == "set":
+            action_parser.add_argument("--text", required=True,
+                                       help="one-line core goal text")
+            action_parser.add_argument(
+                "--role", default=None,
+                help="session seat: owner/worker/coordinator/freeform "
+                     "(owner/worker get their canonical duty line)",
+            )
+            action_parser.add_argument(
+                "--duty", default=None,
+                help="one-line duty text (required for a duty line on "
+                     "coordinator/freeform roles)",
+            )
+        if action == "rest":
+            action_parser.add_argument("--reason", required=True,
+                                       help="one-line reason for parking the goal")
+
     return parser.parse_args(argv)
 
 
@@ -623,6 +675,197 @@ def release_session(dispatch_dir: Path, *, session: str) -> dict:
     return {"status": "released", "session": session}
 
 
+# --- session goals (optional anchor, independent from obligations) ---------
+
+GOALS_DIRNAME = "goals"
+GOAL_STATUSES = {"active", "resting", "completed"}
+
+# Canonical one-line duties, condensed from
+# references/batch-handoff.md "Session roles and default boundaries".
+# coordinator/freeform have no canonical line — the user supplies --duty.
+ROLE_DUTIES = {
+    "owner": (
+        "守目标与规范、拆解派发、验收裁定；"
+        "不亲手写实现代码、不跑长测试链、不用带超时 wait_threads 循环盯线"
+    ),
+    "leader": (
+        "守目标与规范、拆解派发、验收裁定；"
+        "不亲手写实现代码、不跑长测试链、不用带超时 wait_threads 循环盯线"
+    ),
+    "worker": (
+        "边界内执行/审计、自测、回发后交还回合；"
+        "不私自转包、不绕开约定收件人、不擅自改目标契约"
+    ),
+}
+
+
+def _goal_path(dispatch_local: Path, session: str) -> Path:
+    """Per-session goal file: dispatch-local/goals/<session>.json.
+
+    The filename uses the same sanitization as event keys so a session
+    id cannot escape the goals directory.
+    """
+    session = _safe_key_part(session, "session")
+    filename = UNSAFE_KEY_RE.sub("-", session).strip("-")
+    if not filename:
+        raise InboxError("session must produce a non-empty filename")
+    if len(filename) > MAX_KEY_LENGTH:
+        digest = hashlib.sha256(session.encode("utf-8")).hexdigest()[:16]
+        filename = f"{filename[:MAX_KEY_LENGTH - 17]}-{digest}"
+    return dispatch_local / GOALS_DIRNAME / f"{filename}.json"
+
+
+def _read_goal(dispatch_local: Path, session: str) -> dict | None:
+    path = _goal_path(dispatch_local, session)
+    if not path.exists():
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise InboxError(f"goal file is unreadable: {path.name}") from exc
+    if not isinstance(value, dict):
+        raise InboxError(f"goal file is not an object: {path.name}")
+    return value
+
+
+def _goal_record(dispatch_local: Path, session: str) -> dict:
+    return _read_goal(dispatch_local, session) or {
+        "session": session,
+        "status": None,
+        "text": None,
+        "role": None,
+        "duty": None,
+        "rest_reason": None,
+        "set_at": None,
+        "updated_at": None,
+    }
+
+
+def goal_set(dispatch_local: Path, *, session: str, text_value: str,
+             role: str | None = None, duty: str | None = None) -> dict:
+    """Register or replace the session's core goal and mark it active.
+
+    ``role`` names the session's seat (owner/worker/coordinator/freeform);
+    canonical duties for owner/leader/worker come from ROLE_DUTIES,
+    other roles keep a user-supplied ``duty`` line or none — never
+    fabricate one. Omitting role/duty preserves whatever was recorded.
+    """
+    text_value = _safe_key_part(text_value, "goal text")
+    if len(text_value) > 500:
+        raise InboxError("goal text must be 500 characters or fewer")
+    record = _goal_record(dispatch_local, session)
+    if not record.get("set_at"):
+        record["set_at"] = _now_iso()
+    if role is not None:
+        role = role.strip().lower()
+        record["role"] = role or None
+        record["duty"] = ROLE_DUTIES.get(role) if role else None
+    if duty is not None:
+        duty = _safe_key_part(duty, "duty")
+        if len(duty) > 200:
+            raise InboxError("duty must be 200 characters or fewer")
+        record["duty"] = duty
+    record.update(
+        {
+            "text": text_value,
+            "status": "active",
+            "rest_reason": None,
+            "updated_at": _now_iso(),
+        }
+    )
+    _write_json(_goal_path(dispatch_local, session), record, exclusive=False)
+    return {"status": "active", "session": session, "goal": record}
+
+
+def _goal_transition(dispatch_local: Path, *, session: str, action: str,
+                     reason: str | None = None) -> dict:
+    """rest -> resting (reason required), resume -> active, complete ->
+    completed. A completed goal never reactivates implicitly; use set."""
+    record = _read_goal(dispatch_local, session)
+    if record is None:
+        return {"status": "no_goal", "session": session}
+    current = record.get("status")
+    if action == "rest":
+        reason = (reason or "").strip()
+        if not reason:
+            raise InboxError("goal rest requires --reason (one line)")
+        if current == "completed":
+            raise InboxError("a completed goal cannot rest; use goal set")
+        if current == "resting":
+            record["rest_reason"] = reason
+            record["updated_at"] = _now_iso()
+            _write_json(_goal_path(dispatch_local, session), record,
+                        exclusive=False)
+            return {"status": "duplicate", "session": session, "goal": record}
+        record["status"] = "resting"
+        record["rest_reason"] = reason
+    elif action == "resume":
+        if current == "completed":
+            raise InboxError("a completed goal cannot resume; use goal set")
+        if current == "active":
+            return {"status": "duplicate", "session": session, "goal": record}
+        record["status"] = "active"
+        record["rest_reason"] = None
+    elif action == "complete":
+        if current == "completed":
+            return {"status": "duplicate", "session": session, "goal": record}
+        record["status"] = "completed"
+        record["rest_reason"] = None
+    record["updated_at"] = _now_iso()
+    _write_json(_goal_path(dispatch_local, session), record, exclusive=False)
+    return {"status": record["status"], "session": session, "goal": record}
+
+
+def _pending_events_for_session(dispatch_local: Path, session: str) -> int:
+    """Count pending events addressed to ``session`` across every task.
+
+    Used for the done-echo gate: the echo fires only when the processed
+    event was the session's last pending one. Deferred events still count
+    — a parked event means the inbox is not literally empty.
+    """
+    count = 0
+    for task_dir in _iter_task_dispatch_dirs(dispatch_local):
+        pending_dir = task_dir / "inbox" / "pending"
+        if not pending_dir.is_dir():
+            continue
+        for path in pending_dir.glob("*.json"):
+            try:
+                event = _read_event(path)
+            except InboxError:
+                continue
+            if event.get("recipient") == session:
+                count += 1
+    return count
+
+
+def _goal_echo(dispatch_local: Path, *, processor: str) -> str | None:
+    """The done-echo: after the session's last pending event is disposed,
+    remind it that an active core goal is still open."""
+    if _pending_events_for_session(dispatch_local, processor) > 0:
+        return None
+    try:
+        record = _read_goal(dispatch_local, processor)
+    except InboxError:
+        return None
+    if not record or record.get("status") != "active":
+        return None
+    text_value = record.get("text") or ""
+    return (
+        "收件箱已清空。核心目标「" + text_value + "」未完成——"
+        "继续推进，或用 `goal rest --reason <一句话>` 登记暂停原因。"
+        + _goal_duty_suffix(record)
+    )
+
+
+def _goal_duty_suffix(record: dict) -> str:
+    """Second echo line with the registered duty — absent unless the
+    session recorded a role/duty; never fabricated."""
+    duty = record.get("duty")
+    if not isinstance(duty, str) or not duty.strip():
+        return ""
+    return "\n职责：" + duty.strip()
+
+
 def _resolve_dispatch_dir(args) -> Path:
     cwd = Path(args.cwd).resolve() if args.cwd else Path.cwd()
     return dispatch_root(args.task, base_dir=args.base_dir, cwd=cwd)
@@ -630,11 +873,13 @@ def _resolve_dispatch_dir(args) -> Path:
 
 def _iter_task_dispatch_dirs(dispatch_local: Path):
     """Yield per-task dispatch dirs under dispatch-local/, skipping
-    internal dirs like .tmp."""
+    internal dirs like .tmp and the session goals/ store."""
     if not dispatch_local.is_dir():
         return
     for child in sorted(dispatch_local.iterdir()):
-        if child.is_dir() and child.name != ".tmp" and not child.name.startswith("."):
+        if (child.is_dir() and child.name != ".tmp"
+                and child.name != GOALS_DIRNAME
+                and not child.name.startswith(".")):
             yield child
 
 
@@ -647,9 +892,63 @@ def _session_id() -> str:
     return os.environ.get("CODEX_SESSION_ID") or "local"
 
 
+def _dispatch_local_root(args) -> Path:
+    cwd = Path(args.cwd).resolve() if args.cwd else Path.cwd()
+    return dispatch_root(None, base_dir=args.base_dir, cwd=cwd)
+
+
+def _goal_main(args) -> int:
+    dispatch_local = _dispatch_local_root(args)
+    session = args.session or _session_id()
+    action = args.goal_action
+    if action == "set":
+        result = goal_set(dispatch_local, session=session,
+                          text_value=args.text,
+                          role=args.role, duty=args.duty)
+    elif action == "show":
+        record = _read_goal(dispatch_local, session)
+        result = (
+            {"status": "ok", "session": session, "goal": record}
+            if record is not None
+            else {"status": "no_goal", "session": session}
+        )
+    else:
+        result = _goal_transition(
+            dispatch_local,
+            session=session,
+            action=action,
+            reason=getattr(args, "reason", None),
+        )
+    if args.as_json:
+        return _emit(result)
+    goal = result.get("goal")
+    if result["status"] == "no_goal":
+        print(f"(no goal) {session}")
+        return 0
+    if action == "set":
+        print(f"[active] {session}: {goal.get('text')}")
+    elif action == "show":
+        line = f"[{goal.get('status')}] {session}: {goal.get('text')}"
+        if goal.get("role"):
+            line += f" (role: {goal['role']})"
+        if goal.get("status") == "resting":
+            line += f" — resting: {goal.get('rest_reason')}"
+        if goal.get("duty"):
+            line += f"\n职责：{goal['duty']}"
+        print(line)
+    else:
+        line = f"[{result['status']}] {session}"
+        if goal and goal.get("status") == "resting":
+            line += f" — {goal.get('rest_reason')}"
+        print(line)
+    return 0
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     try:
+        if args.command == "goal":
+            return _goal_main(args)
         dispatch_dir = _resolve_dispatch_dir(args)
         root = dispatch_dir / "inbox"
         if args.command == "bind":

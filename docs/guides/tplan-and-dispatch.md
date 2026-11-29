@@ -51,6 +51,8 @@ A 把结果转给 C 时，用自己的会话名开头，在正文交代结果来
 
 收件箱只走上行：子会话用它向主会话或指定审计席回传交付、评审、阻塞；主会话不用 `put --event milestone` 向下塞派工指令或排队通知。
 
+主会话还有一个可选的目标锚：`goal set --text "核心目标"`（可加 `--role owner/worker` 带出一行职责，或 `--duty` 自填一行）把自己的核心目标登记到 `dispatch-local/goals/`。当 done 处理掉指给自己的最后一条待处理交付、收件箱真正清空时，若目标还开着，done 会多回一行提醒——「收件箱已清空，核心目标未完成」附职责行——免得「反馈处理完」被误当成「可以休息」；`goal rest` 须登记一句原因暂停，`goal complete` 标达成退场。Stop Hook 在本来要拦的回合会把这行目标一并带上，但目标没完成本身永远不拦。
+
 两个兜底机制保证 A 回合结束后还会回来取：
 
 - **Stop Hook（用户级安装）**：装在 `~/.codex/hooks.json`（CODEX_HOME 不在默认位置时是 `$CODEX_HOME/hooks.json`），每回合结束时运行。它先写一个运行时间戳；主会话所在仓库的收件箱还有未处理交付时拦截一次提醒先处理；子会话结束回合时既没交付记录也没阻塞说明，也拦截一次提示回发。`stop_hook_active` 保证同一回合最多拦一次。安装三步：① 把 Hook 命令合并进 `hooks.Stop`（references 里的示例会自动选本机最新版 Mindthus，升级不用改配置也不用重新确认；脚本在 Python 3.9 及以上都能运行），② 确认信任——桌面端用输入框旁的 Review hooks 或 Settings > Hooks，CLI 用 `/hooks`，未确认的 Hook 会被跳过，③ 确认装好——让任一会话在派工仓库里结束一个回合，看 `.git/dispatch-local/hook-last-run.json` 有没有带真实 session_id 的 Stop 新记录。完整说明见 `skills/codex-dispatch/references/inbox-and-hooks.md` 的 Installation 一节。

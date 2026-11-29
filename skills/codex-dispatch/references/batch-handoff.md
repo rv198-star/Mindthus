@@ -12,6 +12,11 @@ it yields the turn and waits for the return; or bind a long, cross-line
 peer-to-peer delegation between fellow Owners as a single-round Worker
 obligation.
 
+As a suggestion, not a requirement: an Owner records its core goal once
+at dispatch (`dispatch_inbox.py goal set`) so that a literally-empty
+inbox echoes the unfinished goal instead of reading as "rest" — see
+[goal anchoring](inbox-and-hooks.md#optional-step-4-anchor-the-session-goal-goal).
+
 **Worker** — implementation, investigation, or independent audit; an
 audit seat is a read-only Worker — executes or audits inside the agreed
 boundary, self-verifies, and returns once along the named path before

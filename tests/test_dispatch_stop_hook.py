@@ -252,6 +252,73 @@ class DispatchStopHookTest(unittest.TestCase):
         out2 = json.loads(run_hook(self._event(session_id="sess-B"), self.tmp.name).stdout)
         self.assertTrue(out2["reason"].startswith("[dispatch-hook]"))
 
+    # --- Goal anchor appended to block reasons -----------------------------
+
+    def _goal_set(self, session="sess-A", text="核心目标文本",
+                  extra=None):
+        args = ["goal", "set", "--base-dir", str(self.repo / ".git"),
+                "--session", session, "--text", text]
+        if extra:
+            args += extra
+        return inbox(self.repo, *args)
+
+    def test_block_reason_appends_active_goal(self):
+        """When the hook already blocks, the reason ends with the session's
+        active goal — a goal never triggers a block by itself."""
+        self._put(recipient="sess-A")
+        self._goal_set(session="sess-A")
+        out = json.loads(
+            run_hook(self._event(session_id="sess-A"), self.tmp.name).stdout)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("核心目标文本", out["reason"])
+
+    def test_goal_alone_never_blocks(self):
+        """An unfinished goal with nothing else owed must not interrupt —
+        per-turn blocking on goals is the deferred strong version."""
+        self._goal_set(session="sess-A")
+        result = run_hook(self._event(session_id="sess-A"), self.tmp.name)
+        self.assertEqual(result.stdout.strip(), "{}")
+
+    def test_no_goal_means_no_goal_line(self):
+        self._put(recipient="sess-A")
+        out = json.loads(
+            run_hook(self._event(session_id="sess-A"), self.tmp.name).stdout)
+        self.assertNotIn("核心目标", out["reason"])
+
+    def test_resting_goal_means_no_goal_line(self):
+        self._put(recipient="sess-A")
+        self._goal_set(session="sess-A")
+        inbox(self.repo, "goal", "rest", "--base-dir",
+              str(self.repo / ".git"), "--session", "sess-A",
+              "--reason", "等用户拍板")
+        out = json.loads(
+            run_hook(self._event(session_id="sess-A"), self.tmp.name).stdout)
+        self.assertNotIn("核心目标文本", out["reason"])
+
+    def test_completed_goal_means_no_goal_line(self):
+        self._put(recipient="sess-A")
+        self._goal_set(session="sess-A")
+        inbox(self.repo, "goal", "complete", "--base-dir",
+              str(self.repo / ".git"), "--session", "sess-A")
+        out = json.loads(
+            run_hook(self._event(session_id="sess-A"), self.tmp.name).stdout)
+        self.assertNotIn("核心目标文本", out["reason"])
+
+    def test_goal_line_includes_duty_for_registered_role(self):
+        self._put(recipient="sess-A")
+        self._goal_set(session="sess-A", extra=["--role", "worker"])
+        out = json.loads(
+            run_hook(self._event(session_id="sess-A"), self.tmp.name).stdout)
+        self.assertIn("边界内执行", out["reason"])
+
+    def test_goal_line_omits_duty_for_freeform_without_text(self):
+        self._put(recipient="sess-A")
+        self._goal_set(session="sess-A", extra=["--role", "coordinator"])
+        out = json.loads(
+            run_hook(self._event(session_id="sess-A"), self.tmp.name).stdout)
+        self.assertIn("核心目标文本", out["reason"])
+        self.assertNotIn("职责", out["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()
