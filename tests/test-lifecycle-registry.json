@@ -197,7 +197,7 @@
     },
     {
       "test_id": "codex-dispatch-inbox-stop-hook",
-      "paths": ["tests/test_dispatch_inbox.py", "tests/test_dispatch_stop_hook.py"],
+      "paths": ["tests/test_dispatch_inbox.py", "tests/test_dispatch_inbox_goal.py", "tests/test_dispatch_stop_hook.py"],
       "owner": "skill",
       "protects": ["one-shot event registration and disposal in the delivery inbox, send-confirmation outcomes recorded on the event, and the Stop hook reminding a busy A or a worker that forgot its return send"],
       "introduced_by": "issue #251 inbox/stop-hook/heartbeat fallback",
