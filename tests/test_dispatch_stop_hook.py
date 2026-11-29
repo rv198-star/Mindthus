@@ -290,7 +290,7 @@ class DispatchStopHookTest(unittest.TestCase):
         self._goal_set(session="sess-A")
         inbox(self.repo, "goal", "rest", "--base-dir",
               str(self.repo / ".git"), "--session", "sess-A",
-              "--reason", "等用户拍板")
+              "--reason", "等用户拍板", "--wake", "新反馈到达")
         out = json.loads(
             run_hook(self._event(session_id="sess-A"), self.tmp.name).stdout)
         self.assertNotIn("核心目标文本", out["reason"])

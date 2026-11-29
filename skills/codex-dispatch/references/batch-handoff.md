@@ -8,9 +8,11 @@ bounded work, accepts results or organizes an independent audit, and rules
 on escalations. It does not by default: edit implementation code or run
 long test chains and bulk remote evidence-gathering itself; sit in a
 timed `wait_threads` loop once a brief is sent and confirmed started —
-it yields the turn and waits for the return; or bind a long, cross-line
-peer-to-peer delegation between fellow Owners as a single-round Worker
-obligation.
+or patrol in any equivalent form, such as an in-exec sleep loop or a
+timed self-check; when nothing is pending it ends the turn, which is
+the correct way to wait for the return (a new inbound message opens
+the next turn automatically); or bind a long, cross-line peer-to-peer
+delegation between fellow Owners as a single-round Worker obligation.
 
 As a suggestion, not a requirement: an Owner records its core goal once
 at dispatch (`dispatch_inbox.py goal set`) so that a literally-empty
@@ -22,7 +24,16 @@ audit seat is a read-only Worker — executes or audits inside the agreed
 boundary, self-verifies, and returns once along the named path before
 ending its turn. It does not by default: spawn further chats and
 sub-delegate, bypass the named recipient, change the objective or shared
-contracts on its own, or coordinate across lines for the Owner.
+contracts on its own, coordinate across lines for the Owner, or keep
+polling for feedback after returning — ending the turn when nothing is
+pending is the correct wait.
+
+The `goal` anchor condenses these boundaries into one-line duties kept
+verbatim in `dispatch_inbox.py`'s `ROLE_DUTIES`; the two stay in
+lockstep: owner/leader —
+「守目标与规范、拆解派发、验收裁定；不亲手写实现代码、不跑长测试链、不主动轮询等反馈（含 wait_threads 盯线、sleep 巡查、定时自查）——没有待办时结束回合就是正确的等待方式」;
+worker —
+「边界内执行/审计、自测、回发后交还回合；不私自转包、不绕开约定收件人、不擅自改目标契约、不主动轮询等反馈——没有待办时结束回合就是正确的等待方式」.
 
 ## A: record the intent and the result
 

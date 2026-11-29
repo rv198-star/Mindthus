@@ -31,7 +31,8 @@ An event's stable identity is task / round / sender / event / revision
 (the attempt marker from the first brief).
 
 ``goal`` is the optional session-scope anchor:
-``set`` / ``show`` / ``rest`` (one-line reason required) / ``resume`` /
+``set`` / ``show`` / ``rest`` (one-line reason and wake condition
+required) / ``resume`` /
 ``complete`` store the session's core goal under
 ``dispatch-local/goals/<session>.json``. When ``done`` empties the
 session's pending inbox and an active goal exists, the result carries a
@@ -604,7 +605,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     for action, helptext in (
         ("set", "register or replace the session's core goal"),
         ("show", "show the session's recorded goal"),
-        ("rest", "park the goal with a one-line reason"),
+        ("rest", "park the goal with a one-line reason + wake condition"),
         ("resume", "re-activate a resting goal"),
         ("complete", "mark the goal reached; it exits"),
     ):
@@ -635,6 +636,12 @@ def parse_args(argv=None) -> argparse.Namespace:
         if action == "rest":
             action_parser.add_argument("--reason", required=True,
                                        help="one-line reason for parking the goal")
+            action_parser.add_argument(
+                "--wake", required=True,
+                help="one-line resume condition (prefer event-driven, "
+                     "e.g. new feedback arriving; avoid time-driven "
+                     "conditions that invite polling)",
+            )
 
     return parser.parse_args(argv)
 
@@ -686,15 +693,20 @@ GOAL_STATUSES = {"active", "resting", "completed"}
 ROLE_DUTIES = {
     "owner": (
         "守目标与规范、拆解派发、验收裁定；"
-        "不亲手写实现代码、不跑长测试链、不用带超时 wait_threads 循环盯线"
+        "不亲手写实现代码、不跑长测试链、不主动轮询等反馈"
+        "（含 wait_threads 盯线、sleep 巡查、定时自查）"
+        "——没有待办时结束回合就是正确的等待方式"
     ),
     "leader": (
         "守目标与规范、拆解派发、验收裁定；"
-        "不亲手写实现代码、不跑长测试链、不用带超时 wait_threads 循环盯线"
+        "不亲手写实现代码、不跑长测试链、不主动轮询等反馈"
+        "（含 wait_threads 盯线、sleep 巡查、定时自查）"
+        "——没有待办时结束回合就是正确的等待方式"
     ),
     "worker": (
         "边界内执行/审计、自测、回发后交还回合；"
-        "不私自转包、不绕开约定收件人、不擅自改目标契约"
+        "不私自转包、不绕开约定收件人、不擅自改目标契约、"
+        "不主动轮询等反馈——没有待办时结束回合就是正确的等待方式"
     ),
 }
 
@@ -736,6 +748,7 @@ def _goal_record(dispatch_local: Path, session: str) -> dict:
         "role": None,
         "duty": None,
         "rest_reason": None,
+        "wake": None,
         "set_at": None,
         "updated_at": None,
     }
@@ -770,6 +783,7 @@ def goal_set(dispatch_local: Path, *, session: str, text_value: str,
             "text": text_value,
             "status": "active",
             "rest_reason": None,
+            "wake": None,
             "updated_at": _now_iso(),
         }
     )
@@ -778,9 +792,11 @@ def goal_set(dispatch_local: Path, *, session: str, text_value: str,
 
 
 def _goal_transition(dispatch_local: Path, *, session: str, action: str,
-                     reason: str | None = None) -> dict:
-    """rest -> resting (reason required), resume -> active, complete ->
-    completed. A completed goal never reactivates implicitly; use set."""
+                     reason: str | None = None,
+                     wake: str | None = None) -> dict:
+    """rest -> resting (reason and wake condition required), resume ->
+    active, complete -> completed. A completed goal never reactivates
+    implicitly; use set."""
     record = _read_goal(dispatch_local, session)
     if record is None:
         return {"status": "no_goal", "session": session}
@@ -789,16 +805,24 @@ def _goal_transition(dispatch_local: Path, *, session: str, action: str,
         reason = (reason or "").strip()
         if not reason:
             raise InboxError("goal rest requires --reason (one line)")
+        wake = (wake or "").strip()
+        if not wake:
+            raise InboxError(
+                "goal rest requires --wake (one line: what resumes the "
+                "goal, e.g. new feedback arriving)"
+            )
         if current == "completed":
             raise InboxError("a completed goal cannot rest; use goal set")
         if current == "resting":
             record["rest_reason"] = reason
+            record["wake"] = wake
             record["updated_at"] = _now_iso()
             _write_json(_goal_path(dispatch_local, session), record,
                         exclusive=False)
             return {"status": "duplicate", "session": session, "goal": record}
         record["status"] = "resting"
         record["rest_reason"] = reason
+        record["wake"] = wake
     elif action == "resume":
         if current == "completed":
             raise InboxError("a completed goal cannot resume; use goal set")
@@ -852,7 +876,10 @@ def _goal_echo(dispatch_local: Path, *, processor: str) -> str | None:
     text_value = record.get("text") or ""
     return (
         "收件箱已清空。核心目标「" + text_value + "」未完成——"
-        "继续推进，或用 `goal rest --reason <一句话>` 登记暂停原因。"
+        "有后续工作就继续推进；当前没有待办时结束回合就是正确的等待方式，"
+        "新反馈到达会自动开启新回合，不需要自己轮询。"
+        "`goal rest --reason --wake <恢复条件>` 只登记状态与恢复条件，"
+        "不影响被唤醒。"
         + _goal_duty_suffix(record)
     )
 
@@ -918,6 +945,7 @@ def _goal_main(args) -> int:
             session=session,
             action=action,
             reason=getattr(args, "reason", None),
+            wake=getattr(args, "wake", None),
         )
     if args.as_json:
         return _emit(result)
@@ -933,6 +961,8 @@ def _goal_main(args) -> int:
             line += f" (role: {goal['role']})"
         if goal.get("status") == "resting":
             line += f" — resting: {goal.get('rest_reason')}"
+            if goal.get("wake"):
+                line += f" (wake: {goal['wake']})"
         if goal.get("duty"):
             line += f"\n职责：{goal['duty']}"
         print(line)
@@ -940,6 +970,8 @@ def _goal_main(args) -> int:
         line = f"[{result['status']}] {session}"
         if goal and goal.get("status") == "resting":
             line += f" — {goal.get('rest_reason')}"
+            if goal.get("wake"):
+                line += f" (wake: {goal['wake']})"
         print(line)
     return 0
 

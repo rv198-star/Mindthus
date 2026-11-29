@@ -33,7 +33,8 @@ class DispatchInboxGoalTest(unittest.TestCase):
         args = ["goal", action, "--base-dir", str(self.base),
                 "--session", session, "--json"]
         for name, flag in (("text", "--text"), ("reason", "--reason"),
-                           ("role", "--role"), ("duty", "--duty")):
+                           ("role", "--role"), ("duty", "--duty"),
+                           ("wake", "--wake")):
             if kw.get(name) is not None:
                 args += [flag, kw[name]]
         return run_inbox(self.base, *args, env=env)
@@ -70,16 +71,25 @@ class DispatchInboxGoalTest(unittest.TestCase):
             "--session", "session-A",
         )
         self.assertEqual(no_reason.returncode, 2)
-        rested = self._goal("rest", reason="等用户拍板")
+        # rest also requires a wake condition since r2.
+        no_wake = run_inbox(
+            self.base, "goal", "rest", "--base-dir", str(self.base),
+            "--session", "session-A", "--reason", "等用户拍板",
+        )
+        self.assertEqual(no_wake.returncode, 2)
+        rested = self._goal("rest", reason="等用户拍板",
+                            wake="新反馈到达")
         self.assertEqual(json.loads(rested.stdout)["status"], "resting")
         self.assertEqual(self._goal_record()["rest_reason"], "等用户拍板")
+        self.assertEqual(self._goal_record()["wake"], "新反馈到达")
         resumed = self._goal("resume")
         self.assertEqual(json.loads(resumed.stdout)["status"], "active")
         self.assertIsNone(self._goal_record()["rest_reason"])
         completed = self._goal("complete")
         self.assertEqual(json.loads(completed.stdout)["status"], "completed")
         # Transitions off completed are rejected.
-        self.assertEqual(self._goal("rest", reason="x").returncode, 2)
+        self.assertEqual(
+            self._goal("rest", reason="x", wake="y").returncode, 2)
         self.assertEqual(self._goal("resume").returncode, 2)
         self.assertEqual(
             json.loads(self._goal("complete").stdout)["status"], "duplicate")
@@ -90,7 +100,11 @@ class DispatchInboxGoalTest(unittest.TestCase):
 
     def test_goal_rest_and_resume_on_missing_goal(self):
         for action in ("rest", "resume", "complete"):
-            result = self._goal(action, reason="x" if action == "rest" else None)
+            result = self._goal(
+                action,
+                reason="x" if action == "rest" else None,
+                wake="y" if action == "rest" else None,
+            )
             self.assertEqual(
                 json.loads(result.stdout)["status"], "no_goal", action)
 
@@ -114,6 +128,18 @@ class DispatchInboxGoalTest(unittest.TestCase):
         self.assertIn("迭代优化舆情 DAG 体系", body["goal_reminder"])
         self.assertNotIn("职责", body["goal_reminder"])
 
+    def test_done_echo_copy_teaches_end_of_turn_waiting(self):
+        """r2 copy repair: the echo must name ending the turn as the
+        correct way to wait and say new feedback starts a turn
+        automatically — never frame `goal rest` as the exception
+        alternative that keeps the session awake."""
+        self._goal("set", text="goal")
+        key = json.loads(self._put_pending().stdout)["key"]
+        reminder = json.loads(self._done(key).stdout)["goal_reminder"]
+        self.assertIn("结束回合", reminder)
+        self.assertIn("自动", reminder)
+        self.assertNotIn("登记暂停原因", reminder)
+
     def test_done_echo_silent_while_other_events_pending(self):
         self._goal("set", text="goal")
         key1 = json.loads(self._put_pending(revision="v1").stdout)["key"]
@@ -127,7 +153,7 @@ class DispatchInboxGoalTest(unittest.TestCase):
         self.assertIsNone(json.loads(self._done(key).stdout)["goal_reminder"])
         # Resting goal stays silent on both lines.
         self._goal("set", text="goal", role="worker")
-        self._goal("rest", reason="paused")
+        self._goal("rest", reason="paused", wake="new feedback")
         key = json.loads(self._put_pending(revision="v2").stdout)["key"]
         body = json.loads(self._done(key).stdout)
         self.assertIsNone(body["goal_reminder"])
@@ -153,6 +179,63 @@ class DispatchInboxGoalTest(unittest.TestCase):
         key = json.loads(self._put_pending().stdout)["key"]
         body = json.loads(self._done(key).stdout)
         self.assertIn("收件箱已清空", body["goal_reminder"])
+
+    def test_goal_rest_records_wake_condition(self):
+        """rest stores the required one-line wake condition and show
+        surfaces it; resting without --wake is an argparse failure."""
+        self._goal("set", text="goal")
+        missing = run_inbox(
+            self.base, "goal", "rest", "--base-dir", str(self.base),
+            "--session", "session-A", "--reason", "wait",
+        )
+        self.assertEqual(missing.returncode, 2)
+        result = self._goal("rest", reason="等用户拍板", wake="新反馈到达")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = self._goal_record()
+        self.assertEqual(record["wake"], "新反馈到达")
+        shown = run_inbox(
+            self.base, "goal", "show", "--base-dir", str(self.base),
+            "--session", "session-A",
+        )
+        self.assertIn("wake: 新反馈到达", shown.stdout)
+
+    def test_legacy_resting_record_without_wake_still_works(self):
+        """Records written before the wake field existed (or a direct
+        file write) must still resume and show without crashing."""
+        self._goal("set", text="goal")
+        goal_dir = self.base / "dispatch-local" / "goals"
+        files = list(goal_dir.glob("*.json"))
+        self.assertEqual(len(files), 1)
+        record = json.loads(files[0].read_text(encoding="utf-8"))
+        record["status"] = "resting"
+        record["rest_reason"] = "legacy pause"
+        files[0].write_text(
+            json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        shown = run_inbox(
+            self.base, "goal", "show", "--base-dir", str(self.base),
+            "--session", "session-A",
+        )
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertIn("legacy pause", shown.stdout)
+        resumed = self._goal("resume")
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(self._goal_record()["status"], "active")
+
+    def test_role_duties_match_batch_handoff_verbatim(self):
+        """The canonical duty lines are quoted verbatim in
+        batch-handoff.md — keep the two sources in lockstep."""
+        import importlib.util
+        script = (Path(__file__).resolve().parents[1] / "skills"
+                  / "codex-dispatch" / "scripts" / "dispatch_inbox.py")
+        spec = importlib.util.spec_from_file_location(
+            "dispatch_inbox_for_duties", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        handoff = (Path(__file__).resolve().parents[1] / "skills"
+                   / "codex-dispatch" / "references"
+                   / "batch-handoff.md").read_text(encoding="utf-8")
+        self.assertIn(module.ROLE_DUTIES["owner"], handoff)
+        self.assertIn(module.ROLE_DUTIES["worker"], handoff)
 
     def test_goal_store_is_not_scanned_as_a_task(self):
         """dispatch-local/goals/ must not surface in repo-wide scans."""

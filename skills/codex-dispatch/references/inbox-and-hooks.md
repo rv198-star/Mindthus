@@ -118,16 +118,24 @@ python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal set \
   --text "迭代优化舆情 DAG 体系" [--role owner|worker|coordinator|freeform \
   --duty "one-line duty"]
 python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal show
-python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal rest --reason "等用户拍板"
+python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal rest \
+  --reason "等用户拍板" --wake "新反馈到达"
 python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal resume
 python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal complete
 ```
 
-- `rest` must carry a one-line reason; `complete` exits the goal.
+- `rest` must carry a one-line reason and a one-line `--wake` resume
+  condition; `complete` exits the goal. Write the wake condition
+  event-first — "new feedback arrives", "the stream changes" — and
+  avoid time-driven conditions, which invite self-polling. Records
+  written before `--wake` existed still show and resume normally.
 - **done echo**: when `done` disposes this session's last pending event
   (the inbox literally empties for it) and an active goal exists, the
   result adds a `goal_reminder` — "收件箱已清空。核心目标「…」未完成——
-  继续推进，或用 `goal rest --reason` 登记暂停原因。" With a registered
+  有后续工作就继续推进；当前没有待办时结束回合就是正确的等待方式，
+  新反馈到达会自动开启新回合，不需要自己轮询。
+  `goal rest --reason --wake <恢复条件>` 只登记状态与恢复条件，
+  不影响被唤醒。" With a registered
   `role`/`duty` a second line carries the duty text: canonical
   owner/worker lines are condensed from
   [Session roles](batch-handoff.md#session-roles-and-default-boundaries);
@@ -137,6 +145,20 @@ python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal complete
 - **Stop hook**: the session's active goal text (and duty line) is
   appended to a block reason the hook was already giving. An
   unfinished goal alone never blocks.
+
+#### Rest is not failure
+
+Ending the turn is the wait, not an admission of defeat: when nothing
+is pending, the correct move is to `goal rest` with a wake condition
+and let the turn end — new inbound feedback opens the next turn on
+its own. In the 2026-11-29 A/B rehearsal, the session that rested
+with a recorded wake condition stayed auditable and resumed cleanly
+when feedback arrived; the session that instead answered "keep
+going" to an open-ended goal fell into an in-exec sleep-patrol loop
+(sleep → check inbox → check stream → sleep) that burned the turn
+for 15+ minutes until it was killed manually. A patrol loop is a
+hidden perpetual-motion machine — it does the polling the duty line
+forbids while looking busy.
 
 ### Send confirmation (delivery receipt)
 
