@@ -106,6 +106,38 @@ non-zero (3), so a refusal cannot be mistaken for a disposal.
 Once the batch it was handling is disposed, A lets its turn end rather
 than growing one turn indefinitely off mid-turn arrivals.
 
+### Optional step 4: anchor the session goal (`goal`)
+
+An Owner whose rhythm drifts into "feedback done = rest" can record
+its core goal once per session. The goal is session-scoped state under
+`dispatch-local/goals/<session>.json`, independent of the task-level
+obligations — clearing one never affects the other.
+
+```bash
+python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal set \
+  --text "迭代优化舆情 DAG 体系" [--role owner|worker|coordinator|freeform \
+  --duty "one-line duty"]
+python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal show
+python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal rest --reason "等用户拍板"
+python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal resume
+python3 skills/codex-dispatch/scripts/dispatch_inbox.py goal complete
+```
+
+- `rest` must carry a one-line reason; `complete` exits the goal.
+- **done echo**: when `done` disposes this session's last pending event
+  (the inbox literally empties for it) and an active goal exists, the
+  result adds a `goal_reminder` — "收件箱已清空。核心目标「…」未完成——
+  继续推进，或用 `goal rest --reason` 登记暂停原因。" With a registered
+  `role`/`duty` a second line carries the duty text: canonical
+  owner/worker lines are condensed from
+  [Session roles](batch-handoff.md#session-roles-and-default-boundaries);
+  coordinator/freeform show only a user-supplied `--duty` — never a
+  fabricated one. No echo while other events stay pending, none for a
+  resting/completed/absent goal.
+- **Stop hook**: the session's active goal text (and duty line) is
+  appended to a block reason the hook was already giving. An
+  unfinished goal alone never blocks.
+
 ### Send confirmation (delivery receipt)
 
 `send_message_to_thread` returning `isError:false` only proves the

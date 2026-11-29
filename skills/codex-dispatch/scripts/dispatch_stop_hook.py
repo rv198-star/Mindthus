@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -43,6 +44,9 @@ LIVENESS_FILENAME = "hook-last-run.json"
 SCHEMA_VERSION = "codex.dispatch_stop_hook.v0.2"
 OBLIGATIONS_FILENAME = "obligations.json"
 TAKEOVER_FILENAME = "takeover.json"
+GOALS_DIRNAME = "goals"
+UNSAFE_KEY_RE = re.compile(r"[/\\\x00-\x1f\x7f]+")
+MAX_KEY_LENGTH = 180
 # Every block reason starts with this marker so hosts (and the
 # interjection rules) can tell hook-injected prompts from messages a
 # human actually typed.
@@ -126,7 +130,7 @@ def _iter_task_dirs(dispatch_local: Path):
     if not dispatch_local.is_dir():
         return
     for child in sorted(dispatch_local.iterdir()):
-        if child.is_dir() and child.name != ".tmp":
+        if child.is_dir() and child.name != ".tmp" and child.name != GOALS_DIRNAME:
             yield child
 
 
@@ -198,6 +202,41 @@ def _is_taken_over(dispatch_local: Path, session_id: str) -> bool:
     return isinstance(state, dict) and session_id in state
 
 
+def _append_goal_line(goal_line: str | None) -> str:
+    return ("\n" + goal_line) if goal_line else ""
+
+
+def _session_goal_line(dispatch_local: Path, session_id: str) -> str | None:
+    """The session's registered goal/duty lines for block reasons.
+
+    Read-only: a goal never triggers a block by itself, it only appends
+    to a reason the hook was already going to give. The goal filename
+    uses the same sanitization as dispatch_inbox.py's _goal_path.
+    """
+    if not isinstance(session_id, str) or not session_id.strip():
+        return None
+    filename = UNSAFE_KEY_RE.sub("-", session_id.strip()).strip("-")
+    if not filename:
+        return None
+    if len(filename) > MAX_KEY_LENGTH:
+        import hashlib
+        digest = hashlib.sha256(
+            session_id.strip().encode("utf-8")
+        ).hexdigest()[:16]
+        filename = f"{filename[:MAX_KEY_LENGTH - 17]}-{digest}"
+    record = _read_json(
+        dispatch_local / GOALS_DIRNAME / f"{filename}.json"
+    )
+    if not isinstance(record, dict) or record.get("status") != "active":
+        return None
+    text_value = record.get("text") or ""
+    line = f"当前核心目标：「{text_value}」"
+    duty = record.get("duty")
+    if isinstance(duty, str) and duty.strip():
+        line += f"\n职责：{duty.strip()}"
+    return line
+
+
 def evaluate(event: dict) -> dict:
     liveness_path = _write_liveness(event)
     if event.get("stop_hook_active") is True:
@@ -237,6 +276,7 @@ def evaluate(event: dict) -> dict:
                 "再用 `done --key <key>` 逐项处置；"
                 "确实需要暂缓的事件用 `defer --key <key> --reason <原因>` 挂起。\n"
                 + "\n".join(pending_lines[:8])
+                + _append_goal_line(_session_goal_line(dispatch_local, session_id))
             ),
         }
 
@@ -261,6 +301,7 @@ def evaluate(event: dict) -> dict:
                 f"（`{inbox_cli} put ...`）后沿已授权的回程发一次；"
                 "若确实受阻，写一条 blocker 事件再说明状态。\n"
                 + "\n".join(owe_lines[:8])
+                + _append_goal_line(_session_goal_line(dispatch_local, session_id))
             ),
         }
 
