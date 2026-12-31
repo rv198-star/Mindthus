@@ -961,7 +961,7 @@ class PackagingDocsTests(unittest.TestCase):
             out = Path(tmp) / "pack"
             subprocess.run([sys.executable, str(script), "--out", str(out), "--force"], check=True, capture_output=True, text=True)
             roots = [out / "claude-code" / "skills", out / "claude-code" / "claude-plugin" / "skills", out / "codex" / "skills" / "mindthus", out / "codex-plugin" / "mindthus" / "skills", out / "opencode" / ".opencode" / "skills" / "mindthus"]
-            required = {"SKILL.md", "references/protocol.md", "references/runtime-hooks.md", "references/verification-record.md", "scripts/check_close.py", "scripts/orca_runtime_hook.py"}
+            required = {"SKILL.md", "references/protocol.md", "references/runtime-hooks.md", "references/verification-record.md", "scripts/check_close.py", "scripts/orca_runtime_hook.py", "scripts/pi_extension.ts"}
             found = 0
             for root in roots:
                 skill = root / "orca-dispatch"

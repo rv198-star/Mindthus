@@ -1,5 +1,6 @@
 import importlib.util, json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
+from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 def module(name,path):
  s=importlib.util.spec_from_file_location(name,ROOT/path); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
@@ -7,7 +8,11 @@ H=module('orca_hook','skills/orca-dispatch/scripts/orca_runtime_hook.py')
 
 class RuntimeHookTests(unittest.TestCase):
  def setUp(self):
-  self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); self.root=Path(self.tmp.name); self.old_state=os.environ.get('ORCA_DISPATCH_STATE_DIR'); os.environ['ORCA_DISPATCH_STATE_DIR']=str(self.root/'state'); self.addCleanup(self.restore_state); H.registry_path=lambda:self.root/'registry.json'; H.liveness_path=lambda:self.root/'hook-last-run.json'; os.environ.pop('ORCA_AGENT_SESSION_ID',None); os.environ.pop('ANTIGRAVITY_CONVERSATION_ID',None)
+  self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); self.root=Path(self.tmp.name); self.old_state=os.environ.get('ORCA_DISPATCH_STATE_DIR'); os.environ['ORCA_DISPATCH_STATE_DIR']=str(self.root/'state'); self.addCleanup(self.restore_state); H.registry_path=lambda:self.root/'registry.json'; H.liveness_path=lambda:self.root/'hook-last-run.json'
+  for key in ('ORCA_AGENT_SESSION_ID','ANTIGRAVITY_CONVERSATION_ID'):
+   value=os.environ.pop(key,None)
+   if value is not None: self.addCleanup(os.environ.__setitem__,key,value)
+   else: self.addCleanup(os.environ.pop,key,None)
   H.save_registry({'task':{'role':'task-line','item_number':8,'bot_name':'Worker','orca_session_id':'orca-chat-uuid','conversation_id':'agent-conv-uuid','goal_summary':'Ship change','pending_criteria':['tests']},'home':{'role':'home','orca_session_id':'home-uuid','conversation_id':'home-conv'}})
  def restore_state(self):
   if self.old_state is None: os.environ.pop('ORCA_DISPATCH_STATE_DIR',None)
@@ -92,4 +97,143 @@ class RuntimeHookTests(unittest.TestCase):
   live=subprocess.run([sys.executable,script,'liveness'],capture_output=True,text=True); self.assertIn('live',live.stdout)
   r=subprocess.run([sys.executable,script,'unbind','--conversation-id','new'],capture_output=True); self.assertEqual(r.returncode,0)
   malformed=subprocess.run([sys.executable,script,'hook'],input='{bad',text=True,capture_output=True); self.assertEqual((malformed.returncode,malformed.stdout.strip()),(0,'{}'))
+
+ def bind_runtime(self,runtime,session,conversation,role='task-line',*extra):
+  return H.main(['bind','--runtime',runtime,'--orca-session-id',session,
+                 '--conversation-id',conversation,'--data',json.dumps({'role':role,'item_number':8}),*extra])
+
+ def native(self,runtime,conversation,name,command=None,**fields):
+  if runtime=='antigravity':
+   event={'hookEventName':name,'conversationId':conversation,'toolName':'run_command',
+          'toolInput':{'CommandLine':command},'cwd':str(self.root)}
+  else:
+   event={'hook_event_name':name,'session_id':conversation,'tool_name':'bash' if runtime=='pi' else 'Bash',
+          'tool_input':{'command':command},'cwd':str(self.root)}
+  return H.native_hook(runtime,{**event,**fields})
+
+ def test_native_return_contracts_and_unbound_passthrough(self):
+  for runtime in H.RUNTIMES:
+   with self.subTest(runtime=runtime):
+    sid,conversation=f'{runtime}-orca',f'{runtime}-native'
+    os.environ['ORCA_AGENT_SESSION_ID']=sid
+    self.assertEqual(self.bind_runtime(runtime,sid,conversation),0)
+    name='tool_call' if runtime=='pi' else 'PreToolUse'
+    self.assertEqual(self.native(runtime,conversation,name,'orca bot item show 8'),{})
+    self.assertEqual(self.native(runtime,conversation,name,'orca bot item set 8 --expected-version 4'),{})
+    denial=self.native(runtime,conversation,name,'orca bot item set 8 --title missing-version')
+    if runtime in ('codex','claude'):
+     self.assertEqual(denial['hookSpecificOutput']['permissionDecision'],'deny')
+    else:
+     self.assertEqual(denial['decision'],'deny')
+    self.assertTrue(self.native(runtime,conversation,name,'orca bot item set 9 --expected-version 8'))
+    self.assertEqual(self.native(runtime,'unknown',name,'orca bot item done 8'),{})
+    self.assertTrue(H.liveness(300,runtime))
+    os.environ.pop('ORCA_AGENT_SESSION_ID')
+    self.assertEqual(self.native(runtime,conversation,name,'orca bot item done 8'),{})
+    self.assertFalse(H.liveness(300,runtime))
+    self.assertEqual(H.main(['unbind','--runtime',runtime,'--orca-session-id',sid,'--conversation-id',conversation]),0)
+
+ def test_replacement_fences_old_runtime_and_old_chat(self):
+  self.assertEqual(self.bind_runtime('codex','same-chat','first'),0)
+  self.assertEqual(self.bind_runtime('claude','same-chat','second'),1)
+  self.assertEqual(self.bind_runtime('claude','same-chat','second','task-line','--replace'),0)
+  os.environ['ORCA_AGENT_SESSION_ID']='same-chat'
+  self.assertTrue(self.native('codex','first','PreToolUse','orca orchestration reply --id prior'))
+  self.assertEqual(self.native('codex','first','UserPromptSubmit'),{})
+  self.assertEqual(self.native('claude','second','PreToolUse','orca bot item set 8 --expected-version=4'),{})
+  self.assertIn('Item #8',self.native('claude','second','UserPromptSubmit')['hookSpecificOutput']['additionalContext'])
+  self.assertEqual(self.bind_runtime('pi','takeover-chat','third','task-line','--replace'),0)
+  self.assertTrue(self.native('claude','second','PreToolUse','orca bot item set 8 --expected-version=5'))
+  os.environ['ORCA_AGENT_SESSION_ID']='takeover-chat'
+  self.assertEqual(self.native('pi','third','tool_call','orca bot item set 8 --expected-version=5'),{})
+  self.assertEqual(self.native('pi','third','tool_call','orca bot item set 8 --expected-version=5',
+                               hook_event_name='unknown'),{})
+
+ def test_worker_and_home_are_distinct_roles(self):
+  self.assertEqual(self.bind_runtime('claude','worker','one','worker'),0)
+  self.assertEqual(self.bind_runtime('claude','home','two','home'),0)
+  os.environ['ORCA_AGENT_SESSION_ID']='worker'
+  self.assertTrue(self.native('claude','one','PreToolUse','orca bot item set 8 --expected-version=1'))
+  self.assertEqual(self.native('claude','one','PreToolUse','orca orchestration send --type worker_done'),{})
+  os.environ['ORCA_AGENT_SESSION_ID']='home'
+  self.assertEqual(self.native('claude','two','PreToolUse','orca orchestration worker-start --agent pi'),{})
+  self.assertEqual(self.native('claude','two','UserPromptSubmit'),{})
+
+ def test_native_stop_is_one_shot_across_invocations(self):
+  self.assertEqual(self.bind_runtime('claude','task-chat','thread'),0)
+  args=['set-sync-pending','--runtime','claude','--orca-session-id','task-chat','--conversation-id','thread']
+  self.assertEqual(H.main(args),0)
+  os.environ['ORCA_AGENT_SESSION_ID']='task-chat'
+  self.assertEqual(self.native('claude','thread','Stop',stop_hook_active=True),{})
+  self.assertEqual(self.native('claude','thread','Stop')['decision'],'block')
+  self.assertEqual(self.native('claude','thread','Stop'),{})
+
+ def test_codex_native_patch_checks_shared_source_and_destination(self):
+  self.assertEqual(self.bind_runtime('codex','task-chat','thread'),0)
+  os.environ['ORCA_AGENT_SESSION_ID']='task-chat'
+  for patch in ('*** Update File: notes/SOUL.md\n','*** Update File: notes/DRAFT.md\n*** Move to: MEMORY.md\n'):
+   self.assertTrue(self.native('codex','thread','PreToolUse',patch,tool_name='apply_patch'))
+  self.assertEqual(self.native('codex','thread','PreToolUse',
+                               '*** Add File: docs/notes.md\n',tool_name='apply_patch'),{})
+
+ def test_native_closure_uses_check_close_receipt(self):
+  subprocess.run(['git','init','-q',str(self.root)],check=True)
+  subprocess.run(['git','-C',str(self.root),'-c','user.name=Worker','-c','user.email=worker@example.invalid',
+                  'commit','--allow-empty','-m','base'],check=True,capture_output=True)
+  commit=H.head(str(self.root))
+  self.assertEqual(self.bind_runtime('claude','task-chat','thread'),0)
+  os.environ['ORCA_AGENT_SESSION_ID']='task-chat'
+  close=module('check_close','skills/orca-dispatch/scripts/check_close.py')
+  receipt=close.evaluate({'number':8,'criteria':['synthetic']},
+                         {'criteria':[{'text':'synthetic','verified':True,'evidence':'fixture'}],
+                          'audit':{'verified_sha':commit}},commit)
+  path=self.root/'receipt.json'
+  self.assertEqual(H.main(['record-receipt','--runtime','claude','--orca-session-id','task-chat',
+                           '--conversation-id','thread','--receipt',str(path)]),0)
+  command='orca bot item set 8 --expected-version 4 --status done'
+  path.write_text(json.dumps(receipt))
+  self.assertEqual(self.native('claude','thread','PreToolUse',command),{})
+  receipt['criteria'][0]['evidence']='changed after receipt'
+  path.write_text(json.dumps(receipt))
+  self.assertTrue(self.native('claude','thread','PreToolUse',command))
+
+ def test_worktree_closure_requires_live_item_owner_worktree_and_revision(self):
+  worktree=self.root/'checkout'
+  subprocess.run(['git','init','-q',str(worktree)],check=True)
+  def commit(message):
+   subprocess.run(['git','-C',str(worktree),'-c','user.name=Worker','-c','user.email=worker@example.invalid',
+                   'commit','--allow-empty','-m',message],check=True,capture_output=True)
+  commit('base')
+  sha=H.head(str(worktree))
+  item={'number':8,'chat':{'kind':'chat','id':'task-chat','wasHome':False}}
+  tree={'path':str(worktree),'isBare':False,'isArchived':False,
+        'identity':{'executionHostId':'local','key':'wt2:local:fixture'}}
+  args=['--runtime','claude','--orca-session-id','task-chat','--conversation-id','thread']
+  os.environ['ORCA_AGENT_SESSION_ID']='task-chat'
+  updated='orca bot item set 8 --expected-version 4 --status done'
+  close=module('check_close','skills/orca-dispatch/scripts/check_close.py')
+  receipt=close.evaluate({'number':8,'criteria':['synthetic']},
+                         {'criteria':[{'text':'synthetic','verified':True,'evidence':'fixture'}],
+                          'audit':{'verified_sha':sha}},sha)
+  path=self.root/'receipt.json'
+  path.write_text(json.dumps(receipt))
+  with patch.object(H,'orca_result',side_effect=lambda _,field:{'item':item,'worktree':tree}[field]):
+   self.assertEqual(self.bind_runtime('claude','task-chat','thread','task-line',
+                                      '--closure-worktree','identity:wt2:local:fixture'),0)
+   self.assertEqual(H.main(['record-receipt',*args,'--receipt',str(path)]),0)
+   self.assertEqual(self.native('claude','thread','PreToolUse',updated),{})
+   self.assertTrue(self.native('claude','thread','PreToolUse','orca bot item done 8'))
+   self.assertTrue(self.native('claude','thread','PreToolUse','orca bot item reassign 8 --to owner'))
+   item['chat']['id']='successor'
+   self.assertTrue(self.native('claude','thread','PreToolUse',updated))
+   self.assertEqual(self.bind_runtime('claude','task-chat','thread','task-line',
+                                      '--closure-worktree','identity:wt2:local:fixture'),1)
+   item['chat']['id']='task-chat'
+   tree['isArchived']=True
+   self.assertTrue(self.native('claude','thread','PreToolUse',updated))
+   tree['isArchived']=False
+   with patch.dict(os.environ,{'GIT_DIR':str(worktree/'.git')}):
+    self.assertIsNone(H.head(str(self.root)))
+   commit('new head')
+   self.assertTrue(self.native('claude','thread','PreToolUse',updated))
 if __name__=='__main__': unittest.main()
