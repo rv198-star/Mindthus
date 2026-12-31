@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v1.18.0 — Orca Dispatch 三层任务线目标保持
+
+发布日期：2026-12-02。新增 Orca Dispatch skill，以三层任务线结构守住单一主 Item 和验收事实源。完整说明：[v1.18.0](docs/releases/v1.18.0.md)。
+
 ## v1.17.4 — 收件箱目标锚定
 
 发布日期：2026-11-29。新增收件箱目标锚定（goal anchor）——会话级核心目标登记与回声提醒，并经模拟行为实验迭代修正。完整说明：[v1.17.4](docs/releases/v1.17.4.md)。
