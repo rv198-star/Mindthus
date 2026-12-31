@@ -152,6 +152,67 @@ class RuntimeTraceTests(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stderr), (0, b""))
                 self.assertEqual(json.loads(result.stdout), response)
 
+    def test_duplicate_keys_fail_closed_for_pretool_responses(self):
+        cases = (
+            (b'{"decision":"deny","decision":"allow"}', "duplicate JSON key: decision"),
+            (b'{"decision":"allow","decision":"deny"}', "duplicate JSON key: decision"),
+            (b'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",'
+             b'"permissionDecision":"allow"}}', "duplicate JSON key: permissionDecision"),
+            (b'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow",'
+             b'"permissionDecision":"deny"}}', "duplicate JSON key: permissionDecision"),
+            (b'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},'
+             b'"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}',
+             "duplicate JSON key: hookSpecificOutput"),
+        )
+        for response, error in cases:
+            with self.subTest(response=response):
+                result = self.cli(json.dumps({"hookEventName":"PreToolUse", "raw_out_hex":response.hex()}).encode())
+                body = json.loads(result.stdout)
+                self.assertEqual(body["hookSpecificOutput"]["permissionDecision"], "deny")
+                self.assertIn(error, body["hookSpecificOutput"]["permissionDecisionReason"])
+                self.assertEqual(result.returncode, 0)
+                self.assertFalse((self.run_dir / "events.jsonl").exists())
+
+    def test_duplicate_keys_in_input_event_fail_before_child(self):
+        marker = self.root / "duplicate-event-child-ran"
+        self.hook.write_text(f"from pathlib import Path\\nPath({str(marker)!r}).touch()\\n")
+        result = self.cli(b'{"hookEventName":"PreToolUse","hookEventName":"Stop"}')
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(marker.exists())
+        self.assertFalse((self.run_dir / "events.jsonl").exists())
+
+    def test_nested_non_deny_conflicting_top_level_decision_rejected(self):
+        for decision in ("allow", "ask"):
+            with self.subTest(decision=decision):
+                response = {"decision": None, "hookEventName":"PreToolUse", "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse", "permissionDecision": decision}}
+                output = json.dumps(response, separators=(",", ":")).encode()
+            result = self.cli(json.dumps({"hook_event_name":"PreToolUse", "raw_out_hex":output.hex()}).encode())
+            body = json.loads(result.stdout)
+            self.assertEqual(body["hookSpecificOutput"]["permissionDecision"], "deny")
+            self.assertIn("ambiguous", body["hookSpecificOutput"]["permissionDecisionReason"].lower())
+
+    def test_trace_failure_with_conflicting_nested_deny_still_forwards_deny(self):
+        module = load_trace()
+        nested = {"hookEventName":"PreToolUse", "permissionDecision":"deny",
+                  "permissionDecisionReason":"keep native deny"}
+        output = json.dumps({"decision":"continue", "hookSpecificOutput":nested}, separators=(",", ":")).encode()
+        raw = json.dumps({"hookEventName":"PreToolUse", "raw_out_hex":output.hex()}).encode()
+        stdout = bytearray(); stderr = bytearray()
+        class In: buffer = type("Buffer", (), {"read": lambda _: raw})()
+        class Out: buffer = type("Buffer", (), {"write": lambda _, data: stdout.extend(data)})()
+        class Err:
+            def write(self, data): stderr.extend(data.encode() if isinstance(data, str) else data)
+            buffer = type("Buffer", (), {"write": lambda _, data: stderr.extend(data)})()
+        with patch.object(sys, "argv", self.argv), patch.object(sys, "stdin", In()), \
+             patch.object(sys, "stdout", Out()), patch.object(sys, "stderr", Err()), \
+             patch.object(module, "record_trace", side_effect=OSError("synthetic disk failure")):
+            code = module.main()
+        self.assertEqual(code, 0)
+        forwarded = json.loads(stdout)
+        self.assertEqual(forwarded, {"hookSpecificOutput":nested})
+        self.assertIn(b"synthetic disk failure", stderr)
+
     def test_malformed_non_pretool_fails_without_forwarding(self):
         for raw_out in (b"not-json", b"null"):
             with self.subTest(raw_out=raw_out):

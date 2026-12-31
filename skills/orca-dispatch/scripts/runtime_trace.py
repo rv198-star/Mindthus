@@ -28,6 +28,19 @@ def fail_response(runtime: str, reason: str) -> bytes:
     return json.dumps(value, separators=(",", ":")).encode()
 
 
+def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def strict_json_loads(raw: bytes) -> object:
+    return json.loads(raw, object_pairs_hook=reject_duplicate_keys)
+
+
 def validate_response(value: object, runtime: str, event_name: object) -> tuple[dict, str | None, bool]:
     if not isinstance(value, dict):
         raise ValueError("native hook response must be an object")
@@ -130,7 +143,7 @@ def main() -> int:
     raw = sys.stdin.buffer.read()
     pretool = False
     try:
-        event = json.loads(raw)
+        event = strict_json_loads(raw)
         if not isinstance(event, dict):
             raise ValueError("native event must be a JSON object")
         event_name = event.get("hook_event_name", event.get("hookEventName"))
@@ -153,7 +166,7 @@ def main() -> int:
     try:
         if decision_event != "Stop" and not stdout:
             raise ValueError("native hook returned empty stdout")
-        parsed = json.loads(stdout) if stdout else {}
+        parsed = strict_json_loads(stdout) if stdout else {}
         result, decision, reason_present = validate_response(parsed, a.runtime, decision_event)
         if result is not parsed:
             stdout = json.dumps(result, separators=(",", ":")).encode()
