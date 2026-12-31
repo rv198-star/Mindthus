@@ -32,6 +32,16 @@ class CloseGateTests(unittest.TestCase):
  def test_receipt_digest_binds_item_and_evidence(self):
   item,e=self.base(); a=C.evaluate(item,e,SHA); item['number']=20; b=C.evaluate(item,e,SHA); self.assertNotEqual(a['receipt_sha256'],b['receipt_sha256'])
   item,e=self.base(); e['criteria'][0]['evidence']='different'; self.assertNotEqual(a['receipt_sha256'],C.evaluate(item,e,SHA)['receipt_sha256'])
+ def test_cli_unknown_canonical_verified_sha_is_gate_failure_with_repo_dir(self):
+  with tempfile.TemporaryDirectory() as d:
+   repo=Path(d)/'repo'; repo.mkdir(); subprocess.run(['git','init','-q',str(repo)],check=True); subprocess.run(['git','-C',str(repo),'-c','user.name=Worker','-c','user.email=worker@example.invalid','commit','--allow-empty','-m','base'],check=True,capture_output=True)
+   current=subprocess.run(['git','-C',str(repo),'rev-parse','HEAD'],check=True,capture_output=True,text=True).stdout.strip()
+   evidence={'criteria':[{'text':'verified behavior','verified':True,'evidence':'test pass'}],'audit':{'verified_sha':'f'*40}}
+   item={'number':19}; evidence_path=Path(d)/'evidence.json'; item_path=Path(d)/'item.json'; evidence_path.write_text(json.dumps(evidence)); item_path.write_text(json.dumps(item))
+   command=[sys.executable,str(ROOT/'skills/orca-dispatch/scripts/check_close.py'),'--item-json',str(item_path),'--evidence-json',str(evidence_path),'--repo-dir',str(repo),'--current-sha',current,'--format','json']
+   first=subprocess.run(command,check=False,capture_output=True,text=True); second=subprocess.run(command,check=False,capture_output=True,text=True)
+   self.assertEqual(first.returncode,2,first.stderr+first.stdout)
+   result=json.loads(first.stdout); self.assertEqual(result['status'],'FAIL'); self.assertIn('does not exactly match',result['failures'][0]); self.assertEqual(result['receipt_sha256'],json.loads(second.stdout)['receipt_sha256'])
  def test_cli_formats_exit_codes(self):
   with tempfile.TemporaryDirectory() as d:
    f=Path(d)/'input.json'; item,e=self.base(); f.write_text(json.dumps({'item':item,**e}))

@@ -39,6 +39,7 @@ def parse_checklist(description):
 
 def normalize_sha(value, repo_dir=None):
     if not isinstance(value,str) or not value: raise ValueError('SHA is missing')
+    if re.fullmatch(r'[0-9a-fA-F]{40}',value): return value.lower()
     if repo_dir:
         p=subprocess.run(['git','rev-parse','--verify',f'{value}^{{commit}}'],cwd=repo_dir,capture_output=True,text=True)
         result=p.stdout.strip().lower()
