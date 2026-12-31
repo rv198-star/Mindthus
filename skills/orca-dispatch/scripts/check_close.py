@@ -1,78 +1,133 @@
 #!/usr/bin/env python3
-"""Read-only closure gates for an Orca dispatch Item."""
+"""Read-only, version-bound closure verification for an Orca Item."""
 from __future__ import annotations
-import argparse, hashlib, json, re, subprocess, sys
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
 from pathlib import Path
 
-
-def load(path):
-    if path == '-': return json.load(sys.stdin)
-    return json.loads(Path(path).read_text(encoding='utf-8'))
-
-
-def sha_from_repo(path):
-    p = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=path, capture_output=True, text=True, check=True)
-    return p.stdout.strip()
+SHA_RE = re.compile(r'^[0-9a-f]{40}$')
+CHECK_RE = re.compile(r'^\s*[-*]\s*\[([ xX])\]\s+(.+?)\s*$')
+SCHEMA = 'mindthus.orca-dispatch.check-close.v1'
 
 
-def evaluate(item, evidence, current_sha):
-    item = item if isinstance(item, dict) else {}
-    evidence = evidence if isinstance(evidence, dict) else {}
-    criteria = evidence.get('criteria', item.get('criteria', []))
-    if not isinstance(criteria, list): raise ValueError('criteria must be a list')
-    failures, summary = [], []
-    for i, criterion in enumerate(criteria):
-        if isinstance(criterion, str): criterion = {'text': criterion, 'verified': False}
-        if not isinstance(criterion, dict): raise ValueError('each criterion must be an object or string')
-        label = str(criterion.get('text', criterion.get('id', f'criterion-{i+1}')))
-        ok = criterion.get('verified', criterion.get('status') in ('verified', 'passed')) is True
-        summary.append({'criterion': label, 'verified': ok})
-        if not ok: failures.append(f'Acceptance criterion not verified: {label}')
-    audit = evidence.get('audit', {})
-    if not isinstance(audit, dict): raise ValueError('audit must be an object')
-    verified = audit.get('verified_sha')
-    if not current_sha: failures.append('current_sha is missing')
-    if not verified: failures.append('verified_sha is missing')
-    elif current_sha and not sha_match(current_sha, verified): failures.append('current_sha does not match verified_sha')
-    deviations = evidence.get('deviations', [])
-    if not isinstance(deviations, list): raise ValueError('deviations must be a list')
-    open_blockers, waived = [], []
-    for d in deviations:
-        if not isinstance(d, dict): raise ValueError('each deviation must be an object')
-        if d.get('severity') != 'blocker': continue
-        if d.get('status') == 'open': open_blockers.append(d)
-        elif d.get('status') == 'waived_by_owner':
-            if not str(d.get('waive_reason', '')).strip():
-                failures.append('Blocker waiver is missing waive_reason')
-            else: waived.append(d)
-    if open_blockers: failures.append(f'{len(open_blockers)} open blocker deviation(s)')
-    payload = {'status': 'FAIL' if failures else 'PASS', 'item_number': item.get('item_number', item.get('number')), 'current_sha': current_sha, 'verified_sha': verified, 'criteria_summary': summary, 'open_blockers': open_blockers, 'waived_blockers': waived, 'failures': failures}
-    payload['receipt_sha256'] = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+def load_json(path):
+    text = sys.stdin.read() if path == '-' else Path(path).read_text(encoding='utf-8')
+    value = json.loads(text)
+    if not isinstance(value, dict): raise ValueError('JSON input must be an object')
+    return value
+
+
+def unwrap_item(payload):
+    result = payload.get('result')
+    if isinstance(result, dict) and isinstance(result.get('item'), dict): return result['item']
+    if isinstance(payload.get('item'), dict): return payload['item']
     return payload
 
 
-def sha_match(a, b):
-    a, b = str(a).lower(), str(b).lower()
-    return bool(re.fullmatch(r'[0-9a-f]{7,64}', a) and re.fullmatch(r'[0-9a-f]{7,64}', b) and (a.startswith(b) or b.startswith(a)))
+def parse_checklist(description):
+    out=[]
+    for line in str(description or '').splitlines():
+        m=CHECK_RE.match(line)
+        if m:
+            out.append({'text':m.group(2), 'verified':m.group(1).lower()=='x', 'evidence': []})
+    return out
+
+
+def normalize_sha(value, repo_dir=None):
+    if not isinstance(value,str) or not value: raise ValueError('SHA is missing')
+    if repo_dir:
+        p=subprocess.run(['git','rev-parse','--verify',f'{value}^{{commit}}'],cwd=repo_dir,capture_output=True,text=True)
+        result=p.stdout.strip().lower()
+        if p.returncode or not SHA_RE.fullmatch(result): raise ValueError(f'cannot resolve commit SHA: {value}')
+        return result
+    value=value.lower()
+    if not SHA_RE.fullmatch(value): raise ValueError('SHA must be a canonical full 40-hex commit SHA without --repo-dir')
+    return value
+
+
+def criterion_evidence_ok(value):
+    if isinstance(value,str): return bool(value.strip())
+    if isinstance(value,list): return bool(value) and all(isinstance(x,str) and x.strip() for x in value)
+    return False
+
+
+def evaluate(item_payload, evidence, current_sha, item_number=None):
+    item=unwrap_item(item_payload)
+    if not isinstance(evidence,dict): raise ValueError('evidence JSON must be an object')
+    number=item_number if item_number is not None else item.get('item_number',item.get('number'))
+    if isinstance(number,str) and number.isdigit(): number=int(number)
+    if not isinstance(number,int) or isinstance(number,bool) or number <= 0: raise ValueError('item_number must be a positive integer')
+    criteria=evidence.get('criteria')
+    if criteria is None: criteria=item.get('criteria')
+    if criteria is None: criteria=parse_checklist(item.get('description',''))
+    if not isinstance(criteria,list): raise ValueError('criteria must be a list')
+    failures=[]; normalized=[]
+    if not criteria: failures.append('Acceptance criteria checklist is missing or empty')
+    for idx,c in enumerate(criteria,1):
+        if isinstance(c,str): c={'text':c}
+        if not isinstance(c,dict): raise ValueError(f'criterion {idx} must be an object or string')
+        text=str(c.get('text',c.get('id',f'criterion-{idx}'))).strip()
+        verified=c.get('verified') is True or c.get('status') in ('verified','passed')
+        proof=c.get('evidence')
+        normalized.append({'text':text,'verified':verified,'evidence':proof})
+        if not verified: failures.append(f'Acceptance criterion not verified: {text}')
+        if not criterion_evidence_ok(proof): failures.append(f'Acceptance criterion lacks non-empty evidence: {text}')
+    audit=evidence.get('audit',{})
+    if not isinstance(audit,dict): raise ValueError('audit must be an object')
+    verified_raw=audit.get('verified_sha')
+    verified=normalize_sha(verified_raw) if verified_raw else None
+    if not current_sha: failures.append('current_sha is missing')
+    if not verified: failures.append('verified_sha is missing')
+    if current_sha and verified and current_sha != verified: failures.append('current_sha does not exactly match verified_sha')
+    deviations=evidence.get('deviations',[])
+    if not isinstance(deviations,list): raise ValueError('deviations must be a list')
+    opened=[]; waived=[]
+    for d in deviations:
+        if not isinstance(d,dict): raise ValueError('each deviation must be an object')
+        if d.get('severity')!='blocker': continue
+        status=d.get('status')
+        if status=='open': opened.append(d)
+        elif status=='closed': pass
+        elif status=='waived_by_owner':
+            if not str(d.get('waive_reason',d.get('rationale',''))).strip(): failures.append('Blocker waiver is missing waive_reason/rationale')
+            else: waived.append(d)
+        else: failures.append(f'Blocker deviation has invalid status: {status!r}')
+    if opened: failures.append(f'{len(opened)} open blocker deviation(s)')
+    payload={'schema_version':SCHEMA,'item_number':number,'current_sha':current_sha,'verified_sha':verified,'criteria':normalized,'open_blockers':opened,'waived_blockers':waived,'failures':failures,'status':'FAIL' if failures else 'PASS'}
+    payload['receipt_sha256']=hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+    return payload
+
+
+def markdown(r):
+    lines=[f"## check-close: {r['status']}",'',f"- Item: {r['item_number']}",f"- Current SHA: `{r['current_sha']}`",f"- Verified SHA: `{r['verified_sha']}`",f"- Criteria: {sum(c['verified'] and criterion_evidence_ok(c['evidence']) for c in r['criteria'])}/{len(r['criteria'])} verified with evidence",f"- Open blockers: {len(r['open_blockers'])}",f"- Waived blockers: {len(r['waived_blockers'])}",f"- Receipt SHA-256: `{r['receipt_sha256']}`"]
+    lines += [f"- {'PASS' if c['verified'] and criterion_evidence_ok(c['evidence']) else 'FAIL'}: {c['text']} — evidence: {c['evidence']}" for c in r['criteria']]
+    lines += [f'- FAIL: {f}' for f in r['failures']]
+    return '\n'.join(lines)
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--item-json'); p.add_argument('--evidence-json'); p.add_argument('--item', type=int); p.add_argument('--current-sha'); p.add_argument('--repo-dir'); p.add_argument('--json', action='store_true')
-    a = p.parse_args(argv)
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--item-json'); p.add_argument('--evidence-json'); p.add_argument('--item',type=int); p.add_argument('--item-number',type=int); p.add_argument('--current-sha'); p.add_argument('--repo-dir'); p.add_argument('--json',action='store_true'); p.add_argument('--format',choices=('json','markdown'))
+    a=p.parse_args(argv)
     try:
-        item = load(a.item_json) if a.item_json else {}
+        item_payload=load_json(a.item_json) if a.item_json else {}
         if a.item is not None and not a.item_json:
-            item = json.loads(subprocess.run(['orca','bot','item','show',str(a.item),'--json'], capture_output=True,text=True,check=True).stdout)
-        evidence = load(a.evidence_json) if a.evidence_json else item
-        sha = a.current_sha or (sha_from_repo(a.repo_dir) if a.repo_dir else None)
-        result = evaluate(item, evidence, sha)
-    except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
-        print(f'check-close: {exc}', file=sys.stderr); return 1
-    if a.json: print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
-    else:
-        print(f"## check-close: {result['status']}\n\n- Item: {result['item_number']}\n- Current SHA: {result['current_sha']}\n- Verified SHA: {result['verified_sha']}\n- Criteria: {sum(x['verified'] for x in result['criteria_summary'])}/{len(result['criteria_summary'])} verified\n- Open blockers: {len(result['open_blockers'])}\n- Waived blockers: {len(result['waived_blockers'])}\n- Receipt SHA-256: `{result['receipt_sha256']}`")
-        for failure in result['failures']: print(f'- FAIL: {failure}')
-    return 0 if result['status'] == 'PASS' else 2
-
-if __name__ == '__main__': raise SystemExit(main())
+            item_payload=json.loads(subprocess.run(['orca','bot','item','show',str(a.item),'--json'],capture_output=True,text=True,check=True).stdout)
+        item=unwrap_item(item_payload)
+        if a.item is not None and a.item_number is not None and a.item != a.item_number: raise ValueError('--item and --item-number disagree')
+        n=a.item_number if a.item_number is not None else a.item
+        evidence=load_json(a.evidence_json) if a.evidence_json else item_payload if 'criteria' in item_payload or 'audit' in item_payload else item
+        cur=normalize_sha(a.current_sha, a.repo_dir) if a.current_sha else normalize_sha('HEAD',a.repo_dir) if a.repo_dir else None
+        verified=evidence.get('audit',{}).get('verified_sha') if isinstance(evidence.get('audit',{}),dict) else None
+        if verified: evidence=dict(evidence,audit=dict(evidence['audit'],verified_sha=normalize_sha(verified,a.repo_dir)))
+        result=evaluate(item_payload,evidence,cur,n)
+    except (OSError,ValueError,json.JSONDecodeError,subprocess.SubprocessError,TypeError) as exc:
+        print(f'check-close: {exc}',file=sys.stderr); return 1
+    fmt=a.format or ('json' if a.json else 'markdown')
+    print(json.dumps(result,ensure_ascii=False,sort_keys=True,indent=2) if fmt=='json' else markdown(result))
+    return 0 if result['status']=='PASS' else 2
+if __name__=='__main__': raise SystemExit(main())

@@ -33,4 +33,4 @@ These are process gates, not platform locks. Only Home edits shared `MEMORY.md`,
 - Brain-swap takeover: require explicit user/Home confirmation and CAS-update `owner_chat_id` with `--expected-version`; old chat stops writing, isolated worktrees remain, and `bot chats close` is recommended.
 - Out-of-band user mutation: actual git HEAD and live runtime are truth. Re-anchor without overwriting user edits or deadlocking.
 
-See [runtime hooks](references/runtime-hooks.md) for opt-in P1 adapter and unverified live-host probes. Hooks are optional; P0 and check-close remain usable without them.
+For the operating contract, including fixed-revision Worker briefs, Item ownership, synchronization, takeover, and closure evidence, see [protocol](references/protocol.md). The sanitized pilot and isolated live-hook evidence are recorded in [pilot record](references/pilot-record.md). See [runtime hooks](references/runtime-hooks.md) for opt-in P1 adapter and remaining live-host boundaries; hooks are optional and P0 works without them.

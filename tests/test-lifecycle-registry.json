@@ -7,10 +7,29 @@
   ],
   "entries": [
     {
-      "test_id": "orca-dispatch-closure-and-hooks",
-      "paths": ["tests/test_orca_dispatch_check_close.py"],
+      "test_id": "orca-dispatch-runtime-hook",
+      "paths": [
+        "tests/test_orca_dispatch_runtime_hook.py"
+      ],
       "owner": "skill",
-      "protects": ["version-bound closure gates and fail-open opt-in runtime guards"],
+      "protects": [
+        "dual identity, strict Antigravity hook guards, operator lifecycle, and fail-open behavior"
+      ],
+      "introduced_by": "orca-dispatch P1 repair",
+      "lifecycle_status": "active_regression",
+      "suite_role": "contract",
+      "runtime_cost": "low",
+      "notes": "Uses synthetic hook messages and temporary binding/receipt files only."
+    },
+    {
+      "test_id": "orca-dispatch-closure-and-hooks",
+      "paths": [
+        "tests/test_orca_dispatch_check_close.py"
+      ],
+      "owner": "skill",
+      "protects": [
+        "version-bound closure gates and fail-open opt-in runtime guards"
+      ],
       "introduced_by": "orca-dispatch P0/P1",
       "lifecycle_status": "active_regression",
       "suite_role": "contract",
@@ -19,9 +38,13 @@
     },
     {
       "test_id": "codex-dispatch-inventory",
-      "paths": ["tests/test_codex_dispatch_inventory.py"],
+      "paths": [
+        "tests/test_codex_dispatch_inventory.py"
+      ],
       "owner": "skill",
-      "protects": ["target provider and visibility across pages, exact catalog model fields, and withholding an incomplete inventory"],
+      "protects": [
+        "target provider and visibility across pages, exact catalog model fields, and withholding an incomplete inventory"
+      ],
       "introduced_by": "codex-dispatch v0.1",
       "lifecycle_status": "active_regression",
       "suite_role": "contract",
@@ -208,9 +231,15 @@
     },
     {
       "test_id": "codex-dispatch-inbox-stop-hook",
-      "paths": ["tests/test_dispatch_inbox.py", "tests/test_dispatch_inbox_goal.py", "tests/test_dispatch_stop_hook.py"],
+      "paths": [
+        "tests/test_dispatch_inbox.py",
+        "tests/test_dispatch_inbox_goal.py",
+        "tests/test_dispatch_stop_hook.py"
+      ],
       "owner": "skill",
-      "protects": ["one-shot event registration and disposal in the delivery inbox, send-confirmation outcomes recorded on the event, and the Stop hook reminding a busy A or a worker that forgot its return send"],
+      "protects": [
+        "one-shot event registration and disposal in the delivery inbox, send-confirmation outcomes recorded on the event, and the Stop hook reminding a busy A or a worker that forgot its return send"
+      ],
       "introduced_by": "issue #251 inbox/stop-hook/heartbeat fallback",
       "lifecycle_status": "active_regression",
       "suite_role": "contract",
