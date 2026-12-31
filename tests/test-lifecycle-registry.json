@@ -10,7 +10,8 @@
       "test_id": "orca-dispatch-runtime-hook",
       "paths": [
         "tests/test_orca_dispatch_runtime_hook.py",
-        "tests/test_runtime_evidence.py"
+        "tests/test_runtime_evidence.py",
+        "tests/test_runtime_trace.py"
       ],
       "owner": "skill",
       "protects": [

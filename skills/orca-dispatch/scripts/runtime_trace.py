@@ -32,15 +32,20 @@ def main() -> int:
         print("run-id/directory mismatch", file=sys.stderr); return 2
     trace = run_dir / "events.jsonl"
     key_path = run_dir / "fingerprint.key"
-    if not key_path.is_file() or (os.name == "posix" and (trace.exists() and trace.stat().st_mode & 0o077)):
+    if not key_path.is_file() or (os.name == "posix" and trace.exists() and trace.is_file()
+                                   and trace.stat().st_mode & 0o077):
         print("missing key or unsafe trace permissions", file=sys.stderr); return 2
     raw = sys.stdin.buffer.read()
     try:
         event = json.loads(raw)
+        if not isinstance(event, dict):
+            raise ValueError("native event must be a JSON object")
         process = subprocess.run([sys.executable, str(a.hook), "hook", "--runtime", a.runtime],
                                  input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  timeout=8, check=False)
         result = json.loads(process.stdout or b"{}")
+        if not isinstance(result, dict):
+            raise ValueError("native hook response must be a JSON object")
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr); return 1
     ids = {"orca": os.environ.get("ORCA_AGENT_SESSION_ID"),
@@ -56,11 +61,15 @@ def main() -> int:
               "reason_present": bool(result.get("reason", specific.get("permissionDecisionReason"))),
               "tool_input_sha256": hashlib.sha256(json.dumps(tool_input, sort_keys=True, default=str).encode()).hexdigest(),
               "hook_exit": process.returncode, "native_outcome": "not-captured-by-hook"}
-    if os.name == "posix" and trace.exists():
-        trace.chmod(0o600)
-    fd = os.open(trace, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, "ab") as out:
-        out.write(json.dumps(record, sort_keys=True).encode() + b"\n")
+    try:
+        if os.name == "posix" and trace.exists():
+            trace.chmod(0o600)
+        fd = os.open(trace, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "ab") as out:
+            out.write(json.dumps(record, sort_keys=True).encode() + b"\n")
+    except OSError as exc:
+        print(f"trace write failed: {exc}", file=sys.stderr)
+        return 1
     sys.stdout.buffer.write(process.stdout)
     return process.returncode
 
