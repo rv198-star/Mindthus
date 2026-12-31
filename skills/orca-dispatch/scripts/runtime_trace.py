@@ -7,7 +7,6 @@ import hashlib
 import hmac
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -29,32 +28,53 @@ def fail_response(runtime: str, reason: str) -> bytes:
     return json.dumps(value, separators=(",", ":")).encode()
 
 
-def validate_response(value: object, runtime: str) -> tuple[dict, str | None]:
+def validate_response(value: object, runtime: str, event_name: object) -> tuple[dict, str | None, bool]:
     if not isinstance(value, dict):
         raise ValueError("native hook response must be an object")
-    decision = value.get("decision")
-    if decision is not None and (not isinstance(decision, str) or decision not in ("deny", "block", "continue")):
-        raise ValueError("invalid top-level decision")
-    specific = None
+    native = runtime in ("claude", "codex")
+    pretool = event_name == "PreToolUse"
+    reason = value.get("reason")
+    if "reason" in value and not isinstance(reason, str):
+        raise ValueError("reason must be a string")
+
     if "hookSpecificOutput" in value:
         specific = value["hookSpecificOutput"]
+        if not native:
+            raise ValueError("unexpected hookSpecificOutput for the runtime")
         if not isinstance(specific, dict):
             raise ValueError("hookSpecificOutput must be an object")
-        native_decision = specific.get("permissionDecision")
-        if native_decision is not None and (not isinstance(native_decision, str)
-                                            or native_decision not in ("allow", "deny", "ask")):
-            raise ValueError("invalid native permissionDecision")
+        if not isinstance(event_name, str) or specific.get("hookEventName") != event_name:
+            raise ValueError("hookSpecificOutput hookEventName must match the input event")
+        decision = specific.get("permissionDecision")
+        if pretool:
+            if not isinstance(decision, str) or decision not in ("allow", "deny", "ask"):
+                raise ValueError("invalid native permissionDecision")
+        elif "permissionDecision" in specific:
+            raise ValueError("permissionDecision requires PreToolUse")
         specific_reason = specific.get("permissionDecisionReason")
-        if specific_reason is not None and not isinstance(specific_reason, str):
+        if "permissionDecisionReason" in specific and not isinstance(specific_reason, str):
             raise ValueError("permissionDecisionReason must be a string")
-    reason = value.get("reason")
-    if reason is not None and not isinstance(reason, str):
-        raise ValueError("reason must be a string")
-    if not value and runtime in ("claude", "codex"):
-        raise ValueError("native hook response is empty")
-    if runtime in ("claude", "codex") and specific is not None and decision is not None:
-        raise ValueError("ambiguous native and top-level decisions")
-    return value, (reason if isinstance(reason, str) else None)
+        if "decision" in value:
+            if decision != "deny":
+                raise ValueError("ambiguous native and top-level decisions")
+            # Preserve the native denial while removing the conflicting field.
+            value = value.copy()
+            del value["decision"]
+        return value, decision, bool(reason or specific_reason)
+
+    decision = value.get("decision")
+    if "decision" in value:
+        if pretool and not native:
+            expected = "deny"
+        elif event_name == "Stop":
+            expected = "block" if native else "continue"
+        else:
+            expected = None
+        if not isinstance(decision, str) or decision != expected:
+            raise ValueError("invalid top-level decision for the input event")
+    elif pretool and (native or value):
+        raise ValueError("missing PreToolUse decision")
+    return value, decision, bool(reason)
 
 
 def safe_event_field(event: dict, primary: str, alternate: str, nested: tuple[str, ...] = ()) -> object:
@@ -83,6 +103,9 @@ def main() -> int:
     p.add_argument("--hook", type=Path, required=True)
     p.add_argument("--runtime", choices=("antigravity", "codex", "claude", "pi"), required=True)
     a = p.parse_args()
+    if a.run_dir.is_symlink():
+        print("run directory must not be a symlink", file=sys.stderr)
+        return 2
     run_dir = a.run_dir.resolve()
     if run_dir.name != a.run_id or not run_dir.is_dir():
         print("run-id/directory mismatch", file=sys.stderr); return 2
@@ -105,57 +128,63 @@ def main() -> int:
         print(str(exc), file=sys.stderr); return 2
 
     raw = sys.stdin.buffer.read()
+    pretool = False
     try:
         event = json.loads(raw)
         if not isinstance(event, dict):
             raise ValueError("native event must be a JSON object")
         event_name = event.get("hook_event_name", event.get("hookEventName"))
+        decision_event = event_name
+        if a.runtime == "pi" and isinstance(event_name, str):
+            decision_event = {"tool_call": "PreToolUse", "agent_before_settle": "Stop"}.get(event_name, event_name)
+        pretool = decision_event == "PreToolUse"
         process = subprocess.run([sys.executable, str(a.hook), "hook", "--runtime", a.runtime],
                                  input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  timeout=8, check=False)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        if "event_name" in locals() and event_name == "PreToolUse":
+        if pretool:
             sys.stdout.buffer.write(fail_response(a.runtime, f"Hook execution failed: {exc}"))
             return 0
         print(str(exc), file=sys.stderr); return 1
 
     if process.stderr:
         sys.stderr.buffer.write(process.stderr)
+    stdout = process.stdout
     try:
-        parsed = json.loads(process.stdout) if process.stdout else None
-        if parsed is None:
+        if decision_event != "Stop" and not stdout:
             raise ValueError("native hook returned empty stdout")
-        result, reason = validate_response(parsed, a.runtime)
-    except (ValueError, json.JSONDecodeError) as exc:
-        if event_name == "PreToolUse":
+        parsed = json.loads(stdout) if stdout else {}
+        result, decision, reason_present = validate_response(parsed, a.runtime, decision_event)
+        if result is not parsed:
+            stdout = json.dumps(result, separators=(",", ":")).encode()
+    except (ValueError, RecursionError) as exc:
+        if pretool:
             sys.stdout.buffer.write(fail_response(a.runtime, f"Hook response invalid: {exc}"))
             return 0
         print(f"Hook response invalid: {exc}", file=sys.stderr); return 1
 
-    ids = {"orca": os.environ.get("ORCA_AGENT_SESSION_ID"),
-           "native": event.get("session_id", event.get("conversationId"))}
-    specific = result.get("hookSpecificOutput")
-    tool_input = safe_event_field(event, "tool_input", "toolInput")
-    if tool_input is None:
-        tool_input = safe_event_field(event, "toolCall", "toolCall", ("args",)) or {}
-    record = {"run_id": a.run_id, "at_ns": time.time_ns(), "runtime": a.runtime,
-              "event": event_name,
-              "tool": safe_event_field(event, "tool_name", "toolName") or safe_event_field(event, "toolCall", "toolCall", ("name",)),
-              "orca_fp": fp(key, "orca", ids["orca"]), "native_fp": fp(key, "native", ids["native"]),
-              "decision": result.get("decision", specific.get("permissionDecision") if isinstance(specific, dict) else None),
-              "reason_present": bool(reason or (specific.get("permissionDecisionReason") if isinstance(specific, dict) else None)),
-              "tool_input_sha256": hashlib.sha256(json.dumps(tool_input, sort_keys=True, default=str).encode()).hexdigest(),
-              "hook_exit": process.returncode, "native_outcome": "not-captured-by-hook"}
     try:
+        native_id = event.get("session_id", event.get("conversationId"))
+        tool_input = safe_event_field(event, "tool_input", "toolInput")
+        if tool_input is None:
+            tool_input = safe_event_field(event, "toolCall", "toolCall", ("args",)) or {}
+        record = {"run_id": a.run_id, "at_ns": time.time_ns(), "runtime": a.runtime,
+                  "event": event_name,
+                  "tool": safe_event_field(event, "tool_name", "toolName") or safe_event_field(event, "toolCall", "toolCall", ("name",)),
+                  "orca_fp": fp(key, "orca", os.environ.get("ORCA_AGENT_SESSION_ID")),
+                  "native_fp": fp(key, "native", native_id),
+                  "decision": decision, "reason_present": reason_present,
+                  "tool_input_sha256": hashlib.sha256(json.dumps(tool_input, sort_keys=True, default=str).encode()).hexdigest(),
+                  "hook_exit": process.returncode, "native_outcome": "not-captured-by-hook"}
         record_trace(trace, record)
-    except OSError as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         print(f"trace write failed: {exc}", file=sys.stderr)
-        if event_name == "PreToolUse":
-            denied = result.get("decision") == "deny" or (isinstance(specific, dict) and specific.get("permissionDecision") == "deny")
-            sys.stdout.buffer.write(process.stdout if denied else fail_response(a.runtime, "Evidence trace unavailable; refusing tool execution."))
+        if pretool:
+            reason = "Evidence trace unavailable; refusing tool execution."
+            sys.stdout.buffer.write(stdout if decision == "deny" else fail_response(a.runtime, reason))
             return 0
         return 1
-    sys.stdout.buffer.write(process.stdout)
+    sys.stdout.buffer.write(stdout)
     return 128 + (-process.returncode) if process.returncode < 0 else process.returncode
 
 
