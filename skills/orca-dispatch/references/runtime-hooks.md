@@ -31,20 +31,26 @@ For Codex and Claude, use one entry in the `hooks` object for each event above. 
 }
 ```
 
-For Antigravity, hooks in each event array are direct command entries. The tool matcher below is the previously exercised Antigravity tool family. Use the native names actually observed on the selected surface.
+For Antigravity's native format, use a named top-level definition. Tool events use matcher groups with a nested `hooks` array. Lifecycle events such as `PreInvocation` and `Stop` list commands directly. Use the native tool names reported by the runtime.
 
 ```json
 {
-  "hooks": {
+  "mindthus-dispatch": {
     "PreToolUse": [{
       "matcher": "run_command|write_file|edit_file",
-      "command": "env ORCA_DISPATCH_STATE_DIR=/path/to/test-state python3 /path/to/orca-dispatch/scripts/orca_runtime_hook.py hook --runtime antigravity"
+      "hooks": [{
+        "type": "command",
+        "command": "env ORCA_DISPATCH_STATE_DIR=/path/to/test-state python3 /path/to/orca-dispatch/scripts/orca_runtime_hook.py hook --runtime antigravity",
+        "timeout": 8
+      }]
     }]
   }
 }
 ```
 
-Use the same environment for Pi's test launch and the operator commands below. A rollback removes the added entries, Skill or extension links, and the isolated binding state. Restore backups where needed and restart test sessions so cached hooks unload. Run one harmless test turn after rollback and check that existing hooks still run and that the removed adapter does not. Reinstall from the same pack to verify the final opt-in state.
+Use the same environment for Pi's test launch and the operator commands below. Pi's RPC mode cannot present the native project trust prompt. An operator can review the configuration in Pi's interactive terminal and choose `Trust` for the exact test folder using the same Pi profile, then start a fresh structured Chat or Worker. A session-only decision applies to the interactive process that received it.
+
+A rollback removes the added entries, Skill or extension links, and the isolated binding state. Restore backups where needed and restart test sessions so cached hooks unload. Run one harmless test turn after rollback and check that existing hooks still run and that the removed adapter does not. Reinstall from the same pack to verify the final opt-in state.
 
 ## Bind a verified session
 
@@ -75,4 +81,5 @@ The Stop adapters continue only on an explicitly armed `set-sync-pending` or the
 - [Codex hooks](https://developers.openai.com/codex/hooks)
 - [Claude Code hooks](https://code.claude.com/docs/en/hooks)
 - [Pi extension events and project trust](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)
+- [Antigravity native hook format](https://antigravity.google/docs/hooks/?tab=cli)
 - [Previous Antigravity verification](verification-record.md)
