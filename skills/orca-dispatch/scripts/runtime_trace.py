@@ -38,7 +38,9 @@ def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict:
 
 
 def strict_json_loads(raw: bytes) -> object:
-    return json.loads(raw, object_pairs_hook=reject_duplicate_keys)
+    def reject_constant(value: str) -> None:
+        raise ValueError(f"invalid JSON constant: {value}")
+    return json.loads(raw, object_pairs_hook=reject_duplicate_keys, parse_constant=reject_constant)
 
 
 def validate_response(value: object, runtime: str, event_name: object) -> tuple[dict, str | None, bool]:

@@ -163,6 +163,9 @@ class RuntimeTraceTests(unittest.TestCase):
             (b'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny"},'
              b'"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}',
              "duplicate JSON key: hookSpecificOutput"),
+            (b'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",'
+             b'"meta":{"nested":{"decision":"allow","decision":"deny"}}}}',
+             "duplicate JSON key: decision"),
         )
         for response, error in cases:
             with self.subTest(response=response):
@@ -173,6 +176,16 @@ class RuntimeTraceTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0)
                 self.assertFalse((self.run_dir / "events.jsonl").exists())
 
+    def test_non_pretool_duplicate_response_keeps_native_failure_semantics(self):
+        for runtime, event in (("claude", "Stop"), ("pi", "agent_before_settle")):
+            with self.subTest(runtime=runtime):
+                self.argv[-1] = runtime
+                response = b'{"decision":"block","decision":"continue"}'
+                result = self.cli(json.dumps({"hook_event_name":event, "raw_out_hex":response.hex()}).encode())
+                self.assertEqual((result.returncode, result.stdout), (1, b""))
+                self.assertIn(b"duplicate JSON key: decision", result.stderr)
+                self.assertFalse((self.run_dir / "events.jsonl").exists())
+
     def test_duplicate_keys_in_input_event_fail_before_child(self):
         marker = self.root / "duplicate-event-child-ran"
         self.hook.write_text(f"from pathlib import Path\\nPath({str(marker)!r}).touch()\\n")
@@ -181,16 +194,44 @@ class RuntimeTraceTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertFalse((self.run_dir / "events.jsonl").exists())
 
+    def test_non_json_numeric_constants_in_input_fail_before_child(self):
+        marker = self.root / "invalid-number-child-ran"
+        self.hook.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
+        for constant in (b"NaN", b"Infinity", b"-Infinity"):
+            with self.subTest(constant=constant):
+                raw = b'{"hookEventName":"PreToolUse","toolInput":{"values":[' + constant + b']}}'
+                result = self.cli(raw)
+                self.assertEqual((result.returncode, result.stdout), (1, b""))
+                self.assertIn(b"invalid JSON constant: " + constant, result.stderr)
+                self.assertFalse(marker.exists())
+                self.assertFalse((self.run_dir / "events.jsonl").exists())
+
+    def test_non_json_numeric_constants_in_allow_response_are_rejected(self):
+        for constant in (b"NaN", b"Infinity", b"-Infinity"):
+            with self.subTest(constant=constant):
+                response = (b'{"hookSpecificOutput":{"hookEventName":"PreToolUse",'
+                            b'"permissionDecision":"allow"},"extra":{"values":[' + constant + b']}}')
+                payload = {"hookEventName": "PreToolUse", "raw_out_hex": response.hex()}
+                result = self.cli(json.dumps(payload).encode())
+                self.assertEqual((result.returncode, result.stderr), (0, b""))
+                self.assertEqual(json.loads(result.stdout), {"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                    "permissionDecisionReason": "Hook response invalid: invalid JSON constant: " + constant.decode(),
+                }})
+                self.assertFalse((self.run_dir / "events.jsonl").exists())
+
     def test_nested_non_deny_conflicting_top_level_decision_rejected(self):
         for decision in ("allow", "ask"):
             with self.subTest(decision=decision):
                 response = {"decision": None, "hookEventName":"PreToolUse", "hookSpecificOutput": {
                     "hookEventName": "PreToolUse", "permissionDecision": decision}}
                 output = json.dumps(response, separators=(",", ":")).encode()
-            result = self.cli(json.dumps({"hook_event_name":"PreToolUse", "raw_out_hex":output.hex()}).encode())
-            body = json.loads(result.stdout)
-            self.assertEqual(body["hookSpecificOutput"]["permissionDecision"], "deny")
-            self.assertIn("ambiguous", body["hookSpecificOutput"]["permissionDecisionReason"].lower())
+                result = self.cli(json.dumps({"hook_event_name":"PreToolUse", "raw_out_hex":output.hex()}).encode())
+                self.assertEqual((result.returncode, result.stderr), (0, b""))
+                body = json.loads(result.stdout)
+                self.assertEqual(body["hookSpecificOutput"]["permissionDecision"], "deny")
+                self.assertIn("ambiguous", body["hookSpecificOutput"]["permissionDecisionReason"].lower())
+                self.assertFalse((self.run_dir / "events.jsonl").exists())
 
     def test_trace_failure_with_conflicting_nested_deny_still_forwards_deny(self):
         module = load_trace()
