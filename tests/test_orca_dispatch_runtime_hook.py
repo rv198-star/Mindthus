@@ -1,5 +1,6 @@
 import importlib.util, json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
+from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 def module(name,path):
  s=importlib.util.spec_from_file_location(name,ROOT/path); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
@@ -195,4 +196,44 @@ class RuntimeHookTests(unittest.TestCase):
   receipt['criteria'][0]['evidence']='changed after receipt'
   path.write_text(json.dumps(receipt))
   self.assertTrue(self.native('claude','thread','PreToolUse',command))
+
+ def test_worktree_closure_requires_live_item_owner_worktree_and_revision(self):
+  worktree=self.root/'checkout'
+  subprocess.run(['git','init','-q',str(worktree)],check=True)
+  def commit(message):
+   subprocess.run(['git','-C',str(worktree),'-c','user.name=Worker','-c','user.email=worker@example.invalid',
+                   'commit','--allow-empty','-m',message],check=True,capture_output=True)
+  commit('base')
+  sha=H.head(str(worktree))
+  item={'number':8,'chat':{'kind':'chat','id':'task-chat','wasHome':False}}
+  tree={'path':str(worktree),'isBare':False,'isArchived':False,
+        'identity':{'executionHostId':'local','key':'wt2:local:fixture'}}
+  args=['--runtime','claude','--orca-session-id','task-chat','--conversation-id','thread']
+  os.environ['ORCA_AGENT_SESSION_ID']='task-chat'
+  updated='orca bot item set 8 --expected-version 4 --status done'
+  close=module('check_close','skills/orca-dispatch/scripts/check_close.py')
+  receipt=close.evaluate({'number':8,'criteria':['synthetic']},
+                         {'criteria':[{'text':'synthetic','verified':True,'evidence':'fixture'}],
+                          'audit':{'verified_sha':sha}},sha)
+  path=self.root/'receipt.json'
+  path.write_text(json.dumps(receipt))
+  with patch.object(H,'orca_result',side_effect=lambda _,field:{'item':item,'worktree':tree}[field]):
+   self.assertEqual(self.bind_runtime('claude','task-chat','thread','task-line',
+                                      '--closure-worktree','identity:wt2:local:fixture'),0)
+   self.assertEqual(H.main(['record-receipt',*args,'--receipt',str(path)]),0)
+   self.assertEqual(self.native('claude','thread','PreToolUse',updated),{})
+   self.assertTrue(self.native('claude','thread','PreToolUse','orca bot item done 8'))
+   self.assertTrue(self.native('claude','thread','PreToolUse','orca bot item reassign 8 --to owner'))
+   item['chat']['id']='successor'
+   self.assertTrue(self.native('claude','thread','PreToolUse',updated))
+   self.assertEqual(self.bind_runtime('claude','task-chat','thread','task-line',
+                                      '--closure-worktree','identity:wt2:local:fixture'),1)
+   item['chat']['id']='task-chat'
+   tree['isArchived']=True
+   self.assertTrue(self.native('claude','thread','PreToolUse',updated))
+   tree['isArchived']=False
+   with patch.dict(os.environ,{'GIT_DIR':str(worktree/'.git')}):
+    self.assertIsNone(H.head(str(self.root)))
+   commit('new head')
+   self.assertTrue(self.native('claude','thread','PreToolUse',updated))
 if __name__=='__main__': unittest.main()

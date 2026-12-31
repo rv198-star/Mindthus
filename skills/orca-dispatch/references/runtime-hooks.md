@@ -74,6 +74,8 @@ Use standard Orca CLI invocations with the Item number immediately after the sub
 
 Use `check_close.py` for version-bound closure. Attach its receipt path to the active exact binding with `record-receipt`. Typed closures require a PASS receipt with a valid receipt digest, the bound Item number, and both SHAs equal to the current Git HEAD. Before acting on a replayed wake, reread the Item. Send the Home receipt once through Orca and preserve the mail receipt. Retry a lost delivery only according to the Orca CLI's replay instructions.
 
+When a Bot task Chat runs from a Home directory without Git, the operator can add `--closure-worktree 'identity:<worktree-identity-key>'` to its typed `bind` command. Use `orca worktree show` to verify the exact local checkout the Item owner selected. Binding confirms the live Item owner Chat and the worktree. Before each closure, the hook repeats those checks and reads Git HEAD from that same checkout and Git directory. Run `check_close.py --repo-dir <bound-worktree-path>` for the corresponding receipt and close with `orca bot item set <number> --expected-version <live-version> --status done`. The optional binding affects closure for that task only. Unbind it when the task ends, or explicitly rebind during takeover or after changing its designated checkout.
+
 The Stop adapters continue only on an explicitly armed `set-sync-pending` or the legacy Antigravity closure signal. The shared registry consumes a pending-sync flag once. An already continuing, retired, or unbound turn does not request another continuation. Task state changes and Home replies remain explicit Orca operations.
 
 ## Native reference

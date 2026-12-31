@@ -102,13 +102,57 @@ def liveness(max_age, runtime=None):
     if runtime:
         return all(isinstance(ids.get(k),str) and ids[k].strip() for k in ('orca_session_id','conversation_id'))
     return any(isinstance(v,str) and v.strip() for v in ids.values())
-def head(cwd):
+def git_revision(cwd, *args):
     try:
-        x=subprocess.run(['git','rev-parse','--verify','HEAD^{commit}'],cwd=cwd,capture_output=True,text=True,timeout=3).stdout.strip().lower()
-        return x if re.fullmatch('[0-9a-f]{40}',x) else None
+        env={key:value for key,value in os.environ.items() if not key.startswith('GIT_')}
+        return subprocess.run(['git','rev-parse',*args],cwd=cwd,env=env,
+                              capture_output=True,text=True,check=True,timeout=2).stdout.strip()
     except (OSError,subprocess.SubprocessError): return None
+def head(cwd):
+    commit=git_revision(cwd,'--verify','HEAD^{commit}')
+    return commit if commit and re.fullmatch('[0-9a-f]{40}',commit) else None
+def orca_result(args, field):
+    executable=os.environ.get('ORCA_CLI_COMMAND') or 'orca'
+    try:
+        result=subprocess.run([executable,*args,'--environment','local','--json'],
+                              check=True,capture_output=True,text=True,timeout=1.5)
+        payload=json.loads(result.stdout)
+        value=payload['result'][field] if payload.get('ok') is True else None
+        return value if isinstance(value,dict) else {}
+    except (OSError,subprocess.SubprocessError,ValueError,KeyError,TypeError,AttributeError):
+        return {}
+def closure_worktree(binding, selector):
+    item=orca_result(['bot','item','show',str(binding['item_number'])],'item')
+    chat=item.get('chat') or {}
+    if (item.get('number')!=binding['item_number'] or chat.get('kind')!='chat'
+        or chat.get('id')!=binding['orca_session_id'] or chat.get('wasHome') is not False):
+        return None
+    tree=orca_result(['worktree','show','--worktree',selector],'worktree')
+    identity=tree.get('identity') or {}
+    path=tree.get('path')
+    if (identity.get('executionHostId')!='local' or tree.get('isBare') is not False
+        or tree.get('isArchived') is not False or f"identity:{identity.get('key')}"!=selector
+        or not isinstance(path,str) or not Path(path).is_absolute()):
+        return None
+    try:
+        root=Path(path).resolve(strict=True)
+        if root.is_dir() and (root/'.git').exists():
+            return str(root)
+    except (OSError,RuntimeError):
+        return None
+    return None
 def valid_receipt(binding,cwd):
-    target=binding.get('check_close_receipt_path_or_dir'); commit=head(cwd)
+    target=binding.get('check_close_receipt_path_or_dir')
+    if not target: return False
+    if 'closure_worktree' in binding:
+        tree=binding['closure_worktree']
+        cwd=closure_worktree(binding,tree['identity'])
+        if cwd!=tree['path']: return False
+        revision=git_revision(cwd,'--absolute-git-dir','--verify','HEAD^{commit}')
+        git_dir,_,commit=(revision or '').partition('\n')
+        if git_dir!=tree['git_dir']: return False
+    else:
+        commit=head(cwd)
     if not target or not commit: return False
     p=Path(target); files=[p] if p.is_file() else sorted(p.glob('*.json')) if p.is_dir() else []
     for f in files:
@@ -149,7 +193,7 @@ def opt(args,key):
     return None
 def item_mutation(args):
     return len(args)>=3 and args[:2]==['bot','item'] and args[2] in (
-        'add','set','done','cancel','comment','link','unlink','ask',
+        'add','set','done','cancel','comment','link','unlink','ask','reassign',
     )
 def protected_action(args):
     return item_mutation(args) or args[:2] in (
@@ -186,6 +230,10 @@ def command_denial(event,b):
             if worker and item_mutation(a): return 'Workers return evidence to their coordinator. The task Chat owns Item writes.'
             if scoped and item_mutation(a) and (a[2]=='add' or not item_target(a,item,scoped)):
                 return 'Task-line sessions may only update their bound Item.'
+            if scoped and a[:3]==['bot','item','reassign'] and opt(a,'--expected-version') is None:
+                return 'item reassign requires --expected-version.'
+            if 'closure_worktree' in b and a[:3]==['bot','item','done']:
+                return 'Worktree-bound closure requires item set --expected-version with --status done.'
             if len(a)>=4 and a[:3]==['bot','item','done'] and item_target(a,item,scoped) and not valid_receipt(b,event.get('cwd') or '.'): return 'Item closure requires a passing check-close receipt for this Item and current HEAD.'
             if len(a)>=4 and a[:3]==['bot','item','set'] and item_target(a,item,scoped):
                 if opt(a,'--status')=='done' and not valid_receipt(b,event.get('cwd') or '.'): return 'Item closure requires a passing check-close receipt for this Item and current HEAD.'
@@ -272,8 +320,8 @@ def configure(args, registry):
         roles=('home','task-line','worker') if args.runtime else ('home','task-line')
         if not isinstance(data,dict) or data.get('role') not in roles:
             raise ValueError(f"bind data requires role {' / '.join(roles)}")
-        if 'runtime' in data or 'retired' in data:
-            raise ValueError('runtime and retirement are controlled by bind flags')
+        if any(field in data for field in ('runtime','retired','closure_worktree')):
+            raise ValueError('runtime, retirement and closure worktree are controlled by bind flags')
         if args.orca_session_id: data['orca_session_id']=args.orca_session_id.strip()
         if args.conversation_id: data['conversation_id']=args.conversation_id.strip()
         if args.runtime:
@@ -281,6 +329,14 @@ def configure(args, registry):
             if data['role'] in ('task-line','worker') and (type(number) is not int or number<1):
                 raise ValueError('task-line and worker bindings need a positive item_number')
             data['runtime']=args.runtime
+            if args.closure_worktree:
+                if data['role']!='task-line' or not args.closure_worktree.startswith('identity:'):
+                    raise ValueError('--closure-worktree requires a typed task-line and an Orca identity: selector')
+                path=closure_worktree(data,args.closure_worktree)
+                git_dir=git_revision(path,'--absolute-git-dir') if path else None
+                if not git_dir or not head(path):
+                    raise ValueError('could not verify the current Item owner and local Git worktree')
+                data['closure_worktree']={'identity':args.closure_worktree,'path':path,'git_dir':git_dir}
             key=runtime_key(args.runtime,data['orca_session_id'],data['conversation_id'])
             conflicts=[
                 b for k,b in registry.items()
@@ -324,6 +380,7 @@ def main(argv=None):
     p.add_argument('--conversation-id')
     p.add_argument('--data')
     p.add_argument('--receipt')
+    p.add_argument('--closure-worktree',help='Orca identity: selector for the task-line Git revision')
     p.add_argument('--replace',action='store_true')
     p.add_argument('--max-age-seconds',type=int,default=300)
     a=p.parse_args(argv)
@@ -344,6 +401,8 @@ def main(argv=None):
     try:
         if (a.runtime and not (a.orca_session_id and a.conversation_id)) or not (a.orca_session_id or a.conversation_id):
             raise ValueError('runtime bindings require both --orca-session-id and --conversation-id; legacy bindings need at least one')
+        if a.closure_worktree and (a.action!='bind' or not a.runtime):
+            raise ValueError('--closure-worktree is only supported for typed bind')
         with registry_lock():
             reg=read_registry()
             updated=configure(a,reg)
