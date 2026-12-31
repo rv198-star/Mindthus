@@ -28,9 +28,9 @@ def identities(event):
 def binding_for(event):
     reg=read_registry()
     for field,key in identities(event):
-        for b in reg.values():
-            if isinstance(b,dict) and b.get(field)==key: return b
-    return None
+        for binding_key,b in reg.items():
+            if isinstance(b,dict) and b.get(field)==key: return binding_key,b
+    return None,None
 def write_liveness(event):
     name=event.get('hookEventName'); ids=identities(event)
     if name not in EVENTS or not ids: return
@@ -112,7 +112,7 @@ def guard(event):
     if not isinstance(event,dict): return {}
     name=event.get('hookEventName')
     write_liveness(event)
-    b=binding_for(event)
+    binding_key,b=binding_for(event)
     if not isinstance(b,dict) or b.get('role')!='task-line': return {}
     if name=='PreToolUse':
         reason=command_denial(event,b)
@@ -126,8 +126,8 @@ def guard(event):
             # One continuation per observed stop condition; operator re-arms sync explicitly.
             if b.get('sync_pending') is True:
                 reg=read_registry()
-                for x in reg.values():
-                    if x is b: x['sync_pending']=False
+                if binding_key in reg and isinstance(reg[binding_key],dict):
+                    reg[binding_key]['sync_pending']=False
                 save_registry(reg)
             return {'decision':'continue','reason':'Resolve pending Home Chat sync or provide the passing check-close receipt.'}
     return {}
@@ -152,7 +152,8 @@ def main(argv=None):
         data=dict(data)
         if a.orca_session_id: data['orca_session_id']=a.orca_session_id.strip()
         if a.conversation_id: data['conversation_id']=a.conversation_id.strip()
-        reg['binding:'+str(len(reg)+1)]=data
+        binding_key=('orca:' + data['orca_session_id']) if data.get('orca_session_id') else ('conv:' + data['conversation_id'])
+        reg[binding_key]=data
     else:
         matches=[k for k,v in reg.items() if isinstance(v,dict) and any(v.get(field)==key for field,key in [('orca_session_id',a.orca_session_id),('conversation_id',a.conversation_id)] if key)]
         if a.action=='unbind':

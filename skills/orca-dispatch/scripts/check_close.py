@@ -62,16 +62,29 @@ def evaluate(item_payload, evidence, current_sha, item_number=None):
     number=item_number if item_number is not None else item.get('item_number',item.get('number'))
     if isinstance(number,str) and number.isdigit(): number=int(number)
     if not isinstance(number,int) or isinstance(number,bool) or number <= 0: raise ValueError('item_number must be a positive integer')
-    criteria=evidence.get('criteria')
-    if criteria is None: criteria=item.get('criteria')
-    if criteria is None: criteria=parse_checklist(item.get('description',''))
-    if not isinstance(criteria,list): raise ValueError('criteria must be a list')
+    required=item.get('criteria')
+    if required is None: required=parse_checklist(item.get('description',''))
+    supplied=evidence.get('criteria')
+    if supplied is None: supplied=[]
+    if not isinstance(required,list) or not isinstance(supplied,list): raise ValueError('criteria must be a list')
     failures=[]; normalized=[]
-    if not criteria: failures.append('Acceptance criteria checklist is missing or empty')
-    for idx,c in enumerate(criteria,1):
-        if isinstance(c,str): c={'text':c}
-        if not isinstance(c,dict): raise ValueError(f'criterion {idx} must be an object or string')
-        text=str(c.get('text',c.get('id',f'criterion-{idx}'))).strip()
+    if not required and not supplied: failures.append('Acceptance criteria checklist is missing or empty')
+    def criterion(value,idx):
+        if isinstance(value,str): value={'text':value}
+        if not isinstance(value,dict): raise ValueError(f'criterion {idx} must be an object or string')
+        text=str(value.get('text',value.get('id',f'criterion-{idx}'))).strip()
+        return value,text
+    def criterion_key(value,text):
+        ident=value.get('id') if isinstance(value,dict) else None
+        return ('id',str(ident)) if ident else ('text',' '.join(text.split()).casefold())
+    supplied_by_key={}
+    for idx,c in enumerate(supplied,1):
+        c,text=criterion(c,idx); supplied_by_key[criterion_key(c,text)]=(c,text)
+    for idx,c in enumerate(required,1):
+        c,text=criterion(c,idx); key=criterion_key(c,text)
+        if key not in supplied_by_key: failures.append(f'Required Item criterion missing from evidence: {text}')
+    for idx,c in enumerate(supplied,1):
+        c,text=criterion(c,idx)
         verified=c.get('verified') is True or c.get('status') in ('verified','passed')
         proof=c.get('evidence')
         normalized.append({'text':text,'verified':verified,'evidence':proof})
@@ -80,7 +93,10 @@ def evaluate(item_payload, evidence, current_sha, item_number=None):
     audit=evidence.get('audit',{})
     if not isinstance(audit,dict): raise ValueError('audit must be an object')
     verified_raw=audit.get('verified_sha')
-    verified=normalize_sha(verified_raw) if verified_raw else None
+    verified=None
+    if verified_raw:
+        try: verified=normalize_sha(verified_raw)
+        except ValueError: failures.append('verified_sha must be a pinned canonical 40-hex commit SHA')
     if not current_sha: failures.append('current_sha is missing')
     if not verified: failures.append('verified_sha is missing')
     if current_sha and verified and current_sha != verified: failures.append('current_sha does not exactly match verified_sha')
@@ -124,7 +140,6 @@ def main(argv=None):
         evidence=load_json(a.evidence_json) if a.evidence_json else item_payload if 'criteria' in item_payload or 'audit' in item_payload else item
         cur=normalize_sha(a.current_sha, a.repo_dir) if a.current_sha else normalize_sha('HEAD',a.repo_dir) if a.repo_dir else None
         verified=evidence.get('audit',{}).get('verified_sha') if isinstance(evidence.get('audit',{}),dict) else None
-        if verified: evidence=dict(evidence,audit=dict(evidence['audit'],verified_sha=normalize_sha(verified,a.repo_dir)))
         result=evaluate(item_payload,evidence,cur,n)
     except (OSError,ValueError,json.JSONDecodeError,subprocess.SubprocessError,TypeError) as exc:
         print(f'check-close: {exc}',file=sys.stderr); return 1

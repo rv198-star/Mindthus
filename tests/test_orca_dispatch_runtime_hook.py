@@ -58,6 +58,21 @@ class RuntimeHookTests(unittest.TestCase):
   self.assertEqual(self.runhook(self.event(cmd='echo x > SOUL.md')).get('decision'),'deny')
   reg=H.read_registry(); reg['task']['role']='home'; H.save_registry(reg)
   self.assertEqual(self.runhook(self.event('write_file',Path='MEMORY.md')), {})
+ def test_binding_keys_do_not_collide_after_unbind(self):
+  H.save_registry({})
+  def bind(session,conversation):
+   self.assertEqual(H.main(['bind','--orca-session-id',session,'--conversation-id',conversation,'--data',json.dumps({'role':'task-line','item_number':7,'pending_criteria':[]})]),0)
+  bind('session-A','conv-A'); bind('session-B','conv-B')
+  self.assertEqual(H.main(['unbind','--orca-session-id','session-A']),0)
+  bind('session-C','conv-C')
+  reg=H.read_registry(); self.assertIn('orca:session-B',reg); self.assertIn('orca:session-C',reg)
+  e={'hookEventName':'PreToolUse','conversationId':'conv-B','cwd':str(self.root),'toolCall':{'name':'run_command','args':{'CommandLine':'orca bot item done 7'}}}
+  self.assertEqual(H.guard(e).get('decision'),'deny')
+ def test_stop_sync_pending_is_one_shot(self):
+  reg=H.read_registry(); reg['task']['sync_pending']=True; H.save_registry(reg)
+  stop={'hookEventName':'Stop','conversationId':'agent-conv-uuid','continuationActive':False}
+  first=self.runhook(stop); self.assertEqual(first.get('decision'),'continue'); self.assertFalse(H.read_registry()['task']['sync_pending'])
+  self.assertEqual(self.runhook(stop),{})
  def test_invocation_stop_and_strict_schemas(self):
   x=self.runhook({'hookEventName':'PreInvocation','conversationId':'agent-conv-uuid','invocationNum':0})
   self.assertEqual(set(x),{'injectSteps'}); self.assertEqual(set(x['injectSteps'][0]),{'systemMessage'})
