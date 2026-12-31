@@ -68,7 +68,7 @@ def evaluate(item_payload, evidence, current_sha, item_number=None):
     if supplied is None: supplied=[]
     if not isinstance(required,list) or not isinstance(supplied,list): raise ValueError('criteria must be a list')
     failures=[]; normalized=[]
-    if not required and not supplied: failures.append('Acceptance criteria checklist is missing or empty')
+    if not required: failures.append('Main Item acceptance criteria checklist is missing or empty')
     def criterion(value,idx):
         if isinstance(value,str): value={'text':value}
         if not isinstance(value,dict): raise ValueError(f'criterion {idx} must be an object or string')

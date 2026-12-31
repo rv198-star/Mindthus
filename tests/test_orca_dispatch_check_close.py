@@ -49,7 +49,7 @@ class CloseGateTests(unittest.TestCase):
    repo=Path(d)/'repo'; repo.mkdir(); subprocess.run(['git','init','-q',str(repo)],check=True); subprocess.run(['git','-C',str(repo),'-c','user.name=Worker','-c','user.email=worker@example.invalid','commit','--allow-empty','-m','base'],check=True,capture_output=True)
    current=subprocess.run(['git','-C',str(repo),'rev-parse','HEAD'],check=True,capture_output=True,text=True).stdout.strip()
    evidence={'criteria':[{'text':'verified behavior','verified':True,'evidence':'test pass'}],'audit':{'verified_sha':'f'*40}}
-   item={'number':19}; evidence_path=Path(d)/'evidence.json'; item_path=Path(d)/'item.json'; evidence_path.write_text(json.dumps(evidence)); item_path.write_text(json.dumps(item))
+   item={'number':19,'description':'- [x] verified behavior'}; evidence_path=Path(d)/'evidence.json'; item_path=Path(d)/'item.json'; evidence_path.write_text(json.dumps(evidence)); item_path.write_text(json.dumps(item))
    command=[sys.executable,str(ROOT/'skills/orca-dispatch/scripts/check_close.py'),'--item-json',str(item_path),'--evidence-json',str(evidence_path),'--repo-dir',str(repo),'--current-sha',current,'--format','json']
    first=subprocess.run(command,check=False,capture_output=True,text=True); second=subprocess.run(command,check=False,capture_output=True,text=True)
    self.assertEqual(first.returncode,2,first.stderr+first.stdout)
@@ -68,6 +68,14 @@ class CloseGateTests(unittest.TestCase):
    self.assertEqual(subprocess.run(args,capture_output=True,text=True).returncode,0)
    second=commit('B'); self.assertNotEqual(first,second)
    stale=subprocess.run(args,capture_output=True,text=True); self.assertEqual(stale.returncode,2,stale.stderr); self.assertTrue(any('does not exactly match' in f for f in json.loads(stale.stdout)['failures']))
+ def test_cli_rejects_evidence_criteria_without_main_item_criteria(self):
+  with tempfile.TemporaryDirectory() as d:
+   item={'number':19,'description':'No checklist here'}
+   evidence={'criteria':[{'text':'self-reported','verified':True,'evidence':'claimed test'}],'audit':{'verified_sha':SHA}}
+   ip=Path(d)/'item.json'; ep=Path(d)/'evidence.json'; ip.write_text(json.dumps(item)); ep.write_text(json.dumps(evidence))
+   command=[sys.executable,str(ROOT/'skills/orca-dispatch/scripts/check_close.py'),'--item-json',str(ip),'--evidence-json',str(ep),'--current-sha',SHA,'--format','json']
+   result=subprocess.run(command,capture_output=True,text=True); self.assertEqual(result.returncode,2,result.stderr)
+   output=json.loads(result.stdout); self.assertEqual(output['status'],'FAIL'); self.assertTrue(any('Main Item acceptance criteria' in f for f in output['failures']))
  def test_cli_formats_exit_codes(self):
   with tempfile.TemporaryDirectory() as d:
    f=Path(d)/'input.json'; item,e=self.base(); f.write_text(json.dumps({'item':item,**e}))
