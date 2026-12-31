@@ -955,6 +955,24 @@ class PackagingDocsTests(unittest.TestCase):
         ):
             self.assertIn(phrase, text)
 
+    def test_orca_dispatch_release_pack_contains_all_deliverables_without_state(self):
+        script = REPO / "scripts" / "build-release-pack.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "pack"
+            subprocess.run([sys.executable, str(script), "--out", str(out), "--force"], check=True, capture_output=True, text=True)
+            roots = [out / "claude-code" / "skills", out / "claude-code" / "claude-plugin" / "skills", out / "codex" / "skills" / "mindthus", out / "codex-plugin" / "mindthus" / "skills", out / "opencode" / ".opencode" / "skills" / "mindthus"]
+            required = {"SKILL.md", "references/protocol.md", "references/runtime-hooks.md", "references/verification-record.md", "scripts/check_close.py", "scripts/orca_runtime_hook.py"}
+            found = 0
+            for root in roots:
+                skill = root / "orca-dispatch"
+                if not skill.exists():
+                    continue
+                found += 1
+                actual = {p.relative_to(skill).as_posix() for p in skill.rglob("*") if p.is_file()}
+                self.assertTrue(required.issubset(actual), (root, required - actual))
+                self.assertNotIn("scripts/bindings.json", actual)
+            self.assertGreaterEqual(found, 4)
+
     def test_skill_frontmatter_has_required_keys(self):
         for path in sorted((REPO / "skills").glob("*/SKILL.md")):
             self.assert_skill_frontmatter_is_parseable(path)

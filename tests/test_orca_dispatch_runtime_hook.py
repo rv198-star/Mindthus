@@ -7,10 +7,26 @@ H=module('orca_hook','skills/orca-dispatch/scripts/orca_runtime_hook.py')
 
 class RuntimeHookTests(unittest.TestCase):
  def setUp(self):
-  self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); self.root=Path(self.tmp.name); H.registry_path=lambda:self.root/'registry.json'; H.liveness_path=lambda:self.root/'hook-last-run.json'; os.environ.pop('ORCA_AGENT_SESSION_ID',None); os.environ.pop('ANTIGRAVITY_CONVERSATION_ID',None)
+  self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); self.root=Path(self.tmp.name); self.old_state=os.environ.get('ORCA_DISPATCH_STATE_DIR'); os.environ['ORCA_DISPATCH_STATE_DIR']=str(self.root/'state'); self.addCleanup(self.restore_state); H.registry_path=lambda:self.root/'registry.json'; H.liveness_path=lambda:self.root/'hook-last-run.json'; os.environ.pop('ORCA_AGENT_SESSION_ID',None); os.environ.pop('ANTIGRAVITY_CONVERSATION_ID',None)
   H.save_registry({'task':{'role':'task-line','item_number':8,'bot_name':'Worker','orca_session_id':'orca-chat-uuid','conversation_id':'agent-conv-uuid','goal_summary':'Ship change','pending_criteria':['tests']},'home':{'role':'home','orca_session_id':'home-uuid','conversation_id':'home-conv'}})
+ def restore_state(self):
+  if self.old_state is None: os.environ.pop('ORCA_DISPATCH_STATE_DIR',None)
+  else: os.environ['ORCA_DISPATCH_STATE_DIR']=self.old_state
  def event(self,tool='run_command',cmd='',**kw): return {'hookEventName':'PreToolUse','conversationId':'agent-conv-uuid','cwd':str(self.root),'toolCall':{'name':tool,'args':{'CommandLine':cmd}},**kw}
  def runhook(self,e): return H.guard(e)
+ def test_state_paths_stay_outside_repo_and_overrides_work(self):
+  old={k:os.environ.pop(k,None) for k in ('ORCA_DISPATCH_STATE_DIR','XDG_STATE_HOME')}
+  try:
+   H.registry_path=lambda:H.state_dir()/'bindings.json'; H.liveness_path=lambda:H.state_dir()/'hook-last-run.json'
+   default_registry=H.registry_path(); default_live=H.liveness_path()
+   skill=ROOT/'skills'/'orca-dispatch'; self.assertFalse(default_registry.is_relative_to(skill)); self.assertFalse(default_live.is_relative_to(skill))
+   self.assertFalse((skill/'scripts'/'bindings.json').exists())
+   os.environ['ORCA_DISPATCH_STATE_DIR']=str(self.root/'chosen'); self.assertEqual(H.registry_path(),self.root/'chosen'/'bindings.json'); self.assertEqual(H.liveness_path(),self.root/'chosen'/'hook-last-run.json')
+   os.environ.pop('ORCA_DISPATCH_STATE_DIR'); os.environ['XDG_STATE_HOME']=str(self.root/'xdg'); self.assertEqual(H.registry_path(),self.root/'xdg'/'orca-dispatch'/'bindings.json')
+  finally:
+   for k,v in old.items():
+    if v is None: os.environ.pop(k,None)
+    else: os.environ[k]=v
  def test_dual_identity_primary_fallback_and_home_passthrough(self):
   os.environ['ORCA_AGENT_SESSION_ID']='orca-chat-uuid'
   self.assertEqual(self.runhook({'hookEventName':'PreInvocation','conversationId':'wrong','invocationNum':0})['injectSteps'][0]['systemMessage']['systemMessage'].splitlines()[0],'Item #8')

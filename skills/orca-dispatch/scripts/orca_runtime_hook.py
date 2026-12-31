@@ -6,8 +6,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 EVENTS={'SessionStart','PreToolUse','PostToolUse','PreInvocation','PostInvocation','Stop'}
-def registry_path(): return Path(os.environ.get('ORCA_DISPATCH_REGISTRY',Path(__file__).with_name('bindings.json')))
-def liveness_path(): return Path(os.environ.get('ORCA_DISPATCH_LIVENESS',registry_path().with_name('hook-last-run.json')))
+def state_dir():
+    configured=os.environ.get('ORCA_DISPATCH_STATE_DIR')
+    if configured and configured.strip(): return Path(configured).expanduser()
+    xdg=os.environ.get('XDG_STATE_HOME')
+    if xdg and xdg.strip(): return Path(xdg).expanduser()/'orca-dispatch'
+    return Path.home()/'.local'/'state'/'orca-dispatch'
+def registry_path(): return state_dir()/'bindings.json'
+def liveness_path(): return state_dir()/'hook-last-run.json'
 def read_registry():
     try:
         x=json.loads(registry_path().read_text(encoding='utf-8'))

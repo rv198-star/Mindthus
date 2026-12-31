@@ -12,7 +12,7 @@
 
 ## Isolated installation and liveness
 
-1. Add this to the intended workspace's `.agents/hooks.json` (do not edit a live user config to probe):
+1. Runtime state defaults to `~/.local/state/orca-dispatch/`; override it with non-empty `ORCA_DISPATCH_STATE_DIR` or `XDG_STATE_HOME` (which appends `orca-dispatch`). Mutable `bindings.json` and `hook-last-run.json` are created only when writing and never live in the repository or installed plugin tree. Add this to the intended workspace's `.agents/hooks.json` (do not edit a live user config to probe):
    ```json
    {"hooks":{"SessionStart":[{"command":"python3 /path/to/orca_runtime_hook.py hook"}],"PreToolUse":[{"matcher":"run_command|write_file|edit_file","command":"python3 /path/to/orca_runtime_hook.py hook"}],"PreInvocation":[{"command":"python3 /path/to/orca_runtime_hook.py hook"}],"Stop":[{"command":"python3 /path/to/orca_runtime_hook.py hook"}]}}
    ```

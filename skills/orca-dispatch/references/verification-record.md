@@ -1,4 +1,4 @@
-# Sanitized Orca Dispatch pilot record
+# Sanitized Orca Dispatch verification record
 
 This record preserves the evidence shape while omitting host names, account identifiers, paths, chat IDs, and Item numbers.
 
@@ -12,6 +12,10 @@ This record preserves the evidence shape while omitting host names, account iden
 - Independent re-audit R2 bound its PASS to the R2 full SHA. `check-close` then emitted a versioned receipt for the same Item and revision.
 
 The R1 findings were treated as release blockers, not hidden as non-blocking deviations; this repair round adds fail-closed gates and regression tests. The record is a sanitized report of the pilot evidence, not a claim that a production rollout is complete.
+
+## Audit R2 catches and R3 repair
+
+Audit R2 identified that mutable hook registry state defaulted into the skill's scripts directory and that the release-packer's existing `pilot` path filter excluded this evidence document. R3 moves mutable bindings and liveness records to a user state directory, renames this document to avoid the established packaging filter, and adds tests for state-path overrides and all release layouts. No private identifiers or environment-specific paths are recorded here.
 
 ## Live Antigravity probes (Orca 1.4.328)
 
