@@ -236,4 +236,52 @@ class RuntimeHookTests(unittest.TestCase):
     self.assertIsNone(H.head(str(self.root)))
    commit('new head')
    self.assertTrue(self.native('claude','thread','PreToolUse',updated))
-if __name__=='__main__': unittest.main()
+  self.assertEqual(H.native_hook('pi','not-a-dict'),{})
+
+ def test_pi_adapter_contract_and_permission_boundary(self):
+  os.environ['ORCA_AGENT_SESSION_ID']='orca-chat-uuid'
+  self.assertEqual(self.bind_runtime('pi','orca-chat-uuid','agent-conv-uuid'),0)
+  denied=H.native_hook('pi',{'hook_event_name':'tool_call','session_id':'agent-conv-uuid',
+                            'tool_name':'bash','tool_input':{'command':'orca bot item set 9 --title synthetic'}})
+  self.assertEqual(denied,{'decision':'deny','reason':'Task-line sessions may only update their bound Item.'})
+  # No denial is pass-through, not an explicit permission allow.
+  self.assertEqual(H.native_hook('pi',{'hook_event_name':'tool_call','session_id':'agent-conv-uuid',
+                                       'tool_name':'bash','tool_input':{'command':'orca bot item show 8'}}),{})
+  self.assertEqual(H.native_hook('pi',{'hook_event_name':'tool_call','session_id':'unknown',
+                                       'tool_name':'bash','tool_input':{'command':'orca bot item set 9 --title synthetic'}}),{})
+  self.assertNotIn('PermissionRequest',H.PI_EVENTS)
+  self.assertEqual(H.main(['unbind','--runtime','pi','--orca-session-id','orca-chat-uuid',
+                           '--conversation-id','agent-conv-uuid']),0)
+
+ def test_antigravity_taskline_exact_synthetic_item_matcher(self):
+  os.environ['ORCA_AGENT_SESSION_ID']='orca-chat-uuid'
+  self.assertEqual(self.bind_runtime('antigravity','orca-chat-uuid','ag-conv'),0)
+  def event(command, tool='run_command'):
+   return {'hookEventName':'PreToolUse','conversationId':'ag-conv','toolName':tool,
+           'toolInput':{'CommandLine':command},'cwd':str(self.root)}
+  # This is a synthetic non-bound Item number; unit fixture never invokes Orca CLI.
+  denied=H.native_hook('antigravity',event('orca bot item set --title M270_SYNTHETIC 2147483647'))
+  self.assertEqual(denied,{'decision':'deny','reason':'Task-line sessions may only update their bound Item.'})
+  self.assertEqual(H.native_hook('antigravity',event('orca bot item show 2147483647')),{})
+  self.assertEqual(H.native_hook('antigravity',event('orca bot item set --title M270_SYNTHETIC 2147483647','write_file')),{})
+  self.assertEqual(H.main(['unbind','--runtime','antigravity','--orca-session-id','orca-chat-uuid',
+                           '--conversation-id','ag-conv']),0)
+
+ def test_antigravity_roles_are_distinct_in_unit_fixtures(self):
+  for role in ('home','task-line','worker'):
+   session, conv=f'ag-{role}',f'conv-{role}'
+   os.environ['ORCA_AGENT_SESSION_ID']=session
+   self.assertEqual(self.bind_runtime('antigravity',session,conv,role),0)
+   event={'hookEventName':'PreToolUse','conversationId':conv,'toolName':'run_command',
+          'toolInput':{'CommandLine':'orca bot item set --title M270_SYNTHETIC 2147483647'},'cwd':str(self.root)}
+   result=H.native_hook('antigravity',event)
+   if role=='task-line':
+    self.assertEqual(result,{'decision':'deny','reason':'Task-line sessions may only update their bound Item.'})
+   elif role=='worker':
+    self.assertEqual(result,{'decision':'deny','reason':'Workers return evidence to their coordinator. The task Chat owns Item writes.'})
+   else:
+    self.assertEqual(result,{})
+   self.assertEqual(H.main(['unbind','--runtime','antigravity','--orca-session-id',session,
+                            '--conversation-id',conv]),0)
+
+ if __name__=='__main__': unittest.main()

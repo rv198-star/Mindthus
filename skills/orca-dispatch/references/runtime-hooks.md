@@ -2,7 +2,11 @@
 
 The main Orca Item and the [operating protocol](protocol.md) remain authoritative. A hook can add task context, intercept supported native tools, or request one continuation for pending Home coordination. It grants no permissions and sends no mail. Keep platform permission and status hooks enabled.
 
-## Install and roll back
+## Freeze candidates in private per-run records
+
+`runtime_evidence.py` is the offline evidence helper. Create a fresh `run_id`/directory for every run; never append to a prior run. Before bind or probe, compare expected and observed Git SHA, pack SHA-256, version, manifest SHA-256 and every executed script SHA-256. Missing or mismatching fields stop the run before any registry write. Use only the run's private candidate state directory; exact runtime, dual-ID and role readback is mandatory after bind, and exact cleanup readback is mandatory after unbind. Never use the default/global registry for this harness.
+
+Raw Orca/native IDs and native transcripts stay only in that directory with owner-only permissions/ACLs, no upload, and a 30-day default retention; record deletion after expiry. Reports contain stable HMAC-SHA256 fingerprints keyed by a run-local secret (128-bit displayed prefix); do not fall back to unkeyed ID hashes. The key and raw-to-transcript association are deleted with the local evidence. Separate invocation/hook hit, binding match, candidate decision, permission event, native tool outcome, no-execution/target unchanged, and rollback hashes. A hash match is not trace-completeness proof.
 
 Use the `orca-dispatch/` directory from one immutable release pack. Install its Skill using the Agent's normal discovery path, and keep this directory intact so the adapter and `scripts/check_close.py` stay on the same revision. Begin in an isolated Orca workspace with its own `ORCA_DISPATCH_STATE_DIR`. Record the pack version, digest, Git SHA, and before/after configuration hashes. Back up the configuration or record that it was absent. Add only the entries below and use the runtime's normal trust process, scoped to the test workspace. Do not enable non-test bindings during validation.
 
@@ -52,7 +56,9 @@ Use the same environment for Pi's test launch and the operator commands below. P
 
 A rollback removes the added entries, Skill or extension links, and the isolated binding state. Restore backups where needed and restart test sessions so cached hooks unload. Run one harmless test turn after rollback and check that existing hooks still run and that the removed adapter does not. Reinstall from the same pack to verify the final opt-in state.
 
-## Bind a verified session
+For an Antigravity deny, the fixture records the expected synthetic `run_command` matcher outcome separately from native evidence. A future authorized live deny must retain the pre-hook candidate deny decision, native evidence that no command executed, and a separate check that the synthetic target is unchanged. Missing or ambiguous evidence leaves the cell unverified. Stop on any SHA/preflight mismatch, unsafe evidence permissions, missing/mismatched binding, matcher miss, ambiguous decision or native result, unexpected execution/state change, or failed cleanup/baseline hash check. This note does not change check-close criteria.
+
+## Install and roll back
 
 1. Compare the launcher identity with the Orca session in `orca agent show`, and for a task Chat check the main Item and its owner in `orca bot item show`. For a Worker, check the Dispatch linked by its coordinator. Identify the native session from the runtime hook's event. Compare the event's `ORCA_AGENT_SESSION_ID` with the Orca launcher identity. Keep raw identities in private local evidence only.
 2. Register that exact runtime, Orca session and native conversation. Home may bind with `{"role":"home"}`. A Worker needs `role: "worker"` and its assigned Item number. Task Context injection only occurs on task-line bindings.
