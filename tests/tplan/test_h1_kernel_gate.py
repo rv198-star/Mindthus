@@ -25,7 +25,7 @@ class H1KernelGateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="mindthus-h1-gate-")
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.mission = self.root / "h1-case"
         tasks = [
             {"id": i, "title": i, "role": "success-critical",

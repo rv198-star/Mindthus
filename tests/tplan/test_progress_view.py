@@ -501,7 +501,7 @@ class ProgressViewTests(unittest.TestCase):
             self.assertEqual(svg.read_text(), "<svg></svg>")
             svg.unlink()
             next_report = build_progress_report(snapshot(), mission_dir=mission_dir)
-            self.assertEqual([item["path"] for item in next_report["artifacts"]], [str(markdown)])
+            self.assertEqual([item["path"] for item in next_report["artifacts"]], [str(markdown.resolve())])
             self.assertFalse(svg.exists())
 
     def test_cli_progress_preserves_guard_release_transition_in_text_and_html(self):
@@ -613,7 +613,7 @@ class ProgressViewTests(unittest.TestCase):
             )
             self.assertEqual(both_result.returncode, 0, both_result.stderr)
             both = json.loads(both_result.stdout)
-            self.assertEqual(both["html_path"], str(html_path))
+            self.assertEqual(both["html_path"], str(html_path.resolve()))
             self.assertEqual(html_path.read_text(), both["inline_html"]["html"])
 
     def test_real_cli_reads_work_plan_and_preserves_existing_delivery_cadence(self):
@@ -650,7 +650,7 @@ class ProgressViewTests(unittest.TestCase):
             data = json.loads(explicit.stdout)
             self.assertEqual(data["update_kind"], "progress")
             self.assertFalse(data["changed"])
-            self.assertEqual(data["html_path"], str(html_path))
+            self.assertEqual(data["html_path"], str(html_path.resolve()))
             self.assertEqual(data["progress"]["schema_version"], "tplan.progress_view.v1")
             self.assertIn("预计剩余工作量：60 点", data["text"])
             self.assertEqual((mission_dir / "mission.json").read_bytes(), before)
