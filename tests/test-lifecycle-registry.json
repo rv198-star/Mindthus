@@ -7,6 +7,17 @@
   ],
   "entries": [
     {
+      "test_id": "orca-dispatch-closure-and-hooks",
+      "paths": ["tests/test_orca_dispatch_check_close.py"],
+      "owner": "skill",
+      "protects": ["version-bound closure gates and fail-open opt-in runtime guards"],
+      "introduced_by": "orca-dispatch P0/P1",
+      "lifecycle_status": "active_regression",
+      "suite_role": "contract",
+      "runtime_cost": "low",
+      "notes": "Uses only temporary local registries and synthetic hook payloads."
+    },
+    {
       "test_id": "codex-dispatch-inventory",
       "paths": ["tests/test_codex_dispatch_inventory.py"],
       "owner": "skill",
