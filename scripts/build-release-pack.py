@@ -10,7 +10,7 @@ import shutil
 from pathlib import Path
 
 
-VERSION = "1.18.0"
+VERSION = "1.18.1"
 EXCLUDED_DIRS = {
     "__pycache__",
     ".pytest_cache",

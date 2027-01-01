@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v1.18.1 — 带已知限制的收敛发布
+
+发布日期：待发布。本版带已知限制收敛发布，不宣称四端验收通过。详见 [v1.18.1 发布说明](docs/releases/v1.18.1.md)。
+
+- Orca Dispatch 增加 Codex、Pi、Claude Code 的可选 Hook 适配，记录 Antigravity 原生配置，并支持将 Item 的关闭回执绑定到指定 Git 工作树（#271、#272）。
+- 离线 fixture 回放与 trace 工具随包提供，不承载宿主验收或身份授权（#274）；TPlan 的两处测试规范化临时路径（#272）。
+- Orca 1.4.329 下 Codex 原生绑定仍未验收；全局 legacy Hook 缺独立 decision 回执。`check-close` 仍为 FAIL，Orca Item 189 未关闭。
+
 ## v1.18.0 — Orca Dispatch 三层任务线目标保持
 
 发布日期：2026-12-02。新增 Orca Dispatch skill，以三层任务线结构守住单一主 Item 和验收事实源。完整说明：[v1.18.0](docs/releases/v1.18.0.md)。
