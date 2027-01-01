@@ -128,19 +128,20 @@ Host 根据自然语言自行发现并唤起 Mindthus 属于 **best-effort** 能
 
 优先安装插件包；插件不可用或需要 portable skills 时，再安装 skills 包。
 
-当前已发布 Stable 是 `v1.18.0`。新增 Orca Dispatch skill，以 Home Chat、Task-line Chat、Worker 三层协作维持单一主 Item 与任务目标，并提供只读关闭验收检查和可选运行时 Hook。详见 [v1.18.0 发布说明](docs/releases/v1.18.0.md)。
+Orca Dispatch 通过 Home Chat、Task-line Chat、Worker 三层协作维持单一主 Item，并提供只读关闭验收检查和可选运行时 Hook。`v1.18.1` 带已知限制收敛发布，不宣称四端验收通过；详见 [v1.18.1 发布说明](docs/releases/v1.18.1.md)。
 
 **怎么用**：普通 A/B/C 协同由 A 管目标和验收，B 实现、自测并交出固定版本，C 再独立审计。一次性选模派工可以只用 Dispatch；跨轮次返修、暂停或恢复则交给 TPlan。参见[两张图看懂实际分工、派工步骤和适用场景](docs/guides/tplan-and-dispatch.md)。
 
-Orca Dispatch 的 126 项聚焦/契约/打包测试在 Python 3.14 与 3.9 通过；5 种发布布局及隔离 live-hook probe 的边界见发布说明。
-
 **升级与发行**：TPlan runtime generation 保持 `1.7.0`，已固定旧运行时的 Mission 继续使用原版本。Stop Hook 需要用户自行启用，方法见[收件箱与 Hook 说明](skills/codex-dispatch/references/inbox-and-hooks.md)。ROI Beta 已停止维护及后续发布，历史版本保留。本版提供 Stable 插件包、Skills 包及校验和。
 
-- Codex App / Codex CLI / Claude Code 支持插件：下载 `mindthus-plugins-1.18.0.tar.gz`。
-- 不使用插件、需要 OpenCode、或只想复制 skills 目录：下载 `mindthus-skills-1.18.0.tar.gz`。
+- Codex App / Codex CLI / Claude Code 支持插件：选择 `mindthus-plugins-<版本>.tar.gz`。
+- 不使用插件、需要 OpenCode、或只想复制 skills 目录：选择 `mindthus-skills-<版本>.tar.gz`。
+
 不要在同一个 client profile 里同时安装 plugin mode 和 skills-pack mode，除非你正在测试重复 discovery。
 
 ### 下载
+
+请从 [GitHub Releases](https://github.com/rv198-star/Mindthus/releases) 选择已发布版本和资产。下方命令以已发布的 `v1.18.0` 为例。
 
 插件包，供 Codex App / Codex CLI / Claude Code plugin mode 使用：
 
@@ -301,7 +302,7 @@ python3 scripts/log-fidelity-usage.py --help
 
 ## 版本与许可
 
-当前仓库版本：`v1.18.0`。完整变化请看 [CHANGELOG.md](CHANGELOG.md)，正式安装版见 [GitHub Releases](https://github.com/rv198-star/Mindthus/releases)。
+当前仓库版本：`v1.18.1`。完整变化请看 [CHANGELOG.md](CHANGELOG.md)，正式安装版见 [GitHub Releases](https://github.com/rv198-star/Mindthus/releases)。
 
 Mindthus uses AGPLv3 + commercial dual licensing.
 
