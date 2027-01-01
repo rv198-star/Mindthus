@@ -236,9 +236,9 @@ class RuntimeHookTests(unittest.TestCase):
     self.assertIsNone(H.head(str(self.root)))
    commit('new head')
    self.assertTrue(self.native('claude','thread','PreToolUse',updated))
-  self.assertEqual(H.native_hook('pi','not-a-dict'),{})
 
  def test_pi_adapter_contract_and_permission_boundary(self):
+  self.assertEqual(H.native_hook('pi','not-a-dict'),{})
   os.environ['ORCA_AGENT_SESSION_ID']='orca-chat-uuid'
   self.assertEqual(self.bind_runtime('pi','orca-chat-uuid','agent-conv-uuid'),0)
   denied=H.native_hook('pi',{'hook_event_name':'tool_call','session_id':'agent-conv-uuid',
@@ -284,4 +284,5 @@ class RuntimeHookTests(unittest.TestCase):
    self.assertEqual(H.main(['unbind','--runtime','antigravity','--orca-session-id',session,
                             '--conversation-id',conv]),0)
 
- if __name__=='__main__': unittest.main()
+
+if __name__=='__main__': unittest.main()
