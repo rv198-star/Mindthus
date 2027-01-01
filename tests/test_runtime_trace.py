@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -13,15 +14,18 @@ TRACE = ROOT / "skills/orca-dispatch/scripts/runtime_trace.py"
 
 def load_trace():
     spec = importlib.util.spec_from_file_location("runtime_trace", TRACE)
-    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    module = importlib.util.module_from_spec(spec)
+    with patch.object(sys, "path", [str(TRACE.parent), *sys.path]):
+        spec.loader.exec_module(module)
     return module
 
 
 class RuntimeTraceTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name); self.run_id = "trace-test-run"
+        self.root = Path(self.tmp.name).resolve(); self.run_id = "trace-test-run"
         self.run_dir = self.root / self.run_id; self.run_dir.mkdir(mode=0o700)
+        self.state = self.run_dir / "candidate-state"; self.state.mkdir(mode=0o700)
         self.key = self.run_dir / "fingerprint.key"; self.key.write_bytes(b"k" * 32); self.key.chmod(0o600)
         self.hook = self.root / "hook.py"
         self.hook.write_text(
@@ -62,18 +66,47 @@ class RuntimeTraceTests(unittest.TestCase):
         self.assertEqual(result.stdout, out)
         self.assertIn(b"keep me", result.stdout)
 
-    def test_empty_stdout_and_empty_object_on_pretool_fail_closed(self):
+    def test_empty_stdout_on_pretool_fails_closed(self):
         self.hook.write_text("import sys\nsys.stdin.read()\nsys.exit(0)\n")
         raw = b'{"hookEventName":"PreToolUse","session_id":"s"}'
         result = self.cli(raw); body = json.loads(result.stdout)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(body["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertIn("empty stdout", body["hookSpecificOutput"]["permissionDecisionReason"])
-        self.hook.write_text("import sys\nsys.stdin.read()\nprint('{}')\n")
-        result = self.cli(raw)
-        specific = json.loads(result.stdout)["hookSpecificOutput"]
-        self.assertEqual(specific["permissionDecision"], "deny")
-        self.assertIn("missing PreToolUse decision", specific["permissionDecisionReason"])
+    def test_all_four_empty_success_results_are_offline_no_op_not_allow(self):
+        self.argv[self.argv.index("--hook") + 1] = str(TRACE.with_name("orca_runtime_hook.py"))
+        for runtime in ("codex", "claude", "pi", "antigravity"):
+            with self.subTest(runtime=runtime):
+                self.argv[-1] = runtime
+                event = ({"hook_event_name": "tool_call"} if runtime == "pi"
+                         else {"hookEventName": "PreToolUse"})
+                result = self.cli(json.dumps(event).encode())
+                self.assertEqual((result.returncode, json.loads(result.stdout)), (0, {}))
+        entries = [json.loads(line) for line in (self.run_dir / "events.jsonl").read_text().splitlines()]
+        self.assertEqual([row["runtime"] for row in entries], ["codex", "claude", "pi", "antigravity"])
+        self.assertTrue(all(row["decision"] is None and row["hook_exit"] == 0 for row in entries))
+        self.assertTrue(all(row["native_outcome"] == "not-captured-by-hook" for row in entries))
+
+    def test_replay_overrides_parent_state_and_calls_child_once(self):
+        foreign = self.root / "foreign"
+        self.hook.write_text(
+            "import os, sys\nfrom pathlib import Path\nsys.stdin.read()\n"
+            "with (Path(os.environ['ORCA_DISPATCH_STATE_DIR']) / 'invocations').open('a') as out:\n"
+            "    out.write('call\\n')\nprint('{}')\n")
+        with patch.dict(os.environ, {"ORCA_DISPATCH_STATE_DIR": str(foreign)}):
+            result = self.cli(b'{"hookEventName":"Stop"}')
+        self.assertEqual((result.returncode, json.loads(result.stdout)), (0, {}))
+        self.assertEqual((self.state / "invocations").read_text(), "call\n")
+        self.assertFalse(foreign.exists())
+
+    def test_replay_refuses_symlinked_state(self):
+        self.state.rmdir()
+        foreign = self.root / "foreign"
+        foreign.mkdir(mode=0o700)
+        self.state.symlink_to(foreign, target_is_directory=True)
+        self.assertEqual(self.cli(b'{"hookEventName":"PreToolUse"}').returncode, 2)
+        self.assertEqual(list(foreign.iterdir()), [])
+        self.assertFalse((self.run_dir / "events.jsonl").exists())
 
     def test_nested_and_nullable_malformed_responses_fail_closed(self):
         cases = (

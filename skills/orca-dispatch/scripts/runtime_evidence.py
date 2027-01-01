@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Private, per-run preflight and exact candidate binding helpers for offline/live probes."""
+"""Private candidate verification and registry helpers for offline runs."""
 from __future__ import annotations
 
 import argparse
@@ -7,137 +7,276 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
+import stat
 import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+RUNTIMES = ("antigravity", "codex", "claude", "pi")
+ROLES = ("home", "task-line", "worker")
+STATE_NAME = "candidate-state"
+HOOK_NAME = "orca_runtime_hook.py"
+PREFLIGHT_NAME = "preflight.json"
+CANDIDATE_FIELDS = {"git_sha", "pack_sha256", "version", "manifest_sha256", "scripts"}
+
 
 def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as stream:
+        sha = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            sha.update(chunk)
+        return sha.hexdigest()
 
 
-def private_dir(path: Path) -> None:
-    path.mkdir(mode=0o700, parents=True, exist_ok=False)
+def private_path(path: Path, file_type: int) -> None:
+    info = path.lstat()
+    if stat.S_IFMT(info.st_mode) != file_type or (file_type == stat.S_IFREG and info.st_nlink != 1):
+        raise ValueError(f"expected private directory or regular unlinked file: {path}")
+    if os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+        raise ValueError(f"unsafe permissions or owner: {path}")
+
+
+def run_directory(run_id: str, path: Path) -> Path:
+    if path.is_symlink():
+        raise ValueError("run directory must not be a symlink")
+    if path != path.resolve(strict=True) or path.name != run_id:
+        raise ValueError("run-id/directory mismatch or noncanonical run path")
     try:
-        path.chmod(0o700)
-    except OSError as exc:
-        raise RuntimeError(f"cannot protect run directory: {path}") from exc
-    if os.name == "posix" and path.stat().st_mode & 0o077:
-        raise RuntimeError("run directory is not private")
+        private_path(path, stat.S_IFDIR)
+    except ValueError as exc:
+        raise ValueError("unsafe run directory permissions, owner, or type") from exc
+    return path
+
+
+def candidate_state(run_dir: Path) -> Path:
+    state = run_dir / STATE_NAME
+    private_path(state, stat.S_IFDIR)
+    for path in state.iterdir():
+        private_path(path, stat.S_IFREG)
+    return state
+
+
+def fingerprint_key(run_dir: Path) -> bytes:
+    key = run_dir / "fingerprint.key"
+    private_path(key, stat.S_IFREG)
+    value = key.read_bytes()
+    if len(value) < 32:
+        raise ValueError("fingerprint key is too short")
+    return value
 
 
 def create_run(parent: Path) -> tuple[str, Path]:
+    parent = parent.resolve()
+    parent.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     for _ in range(20):
         run_id = f"{stamp}-{secrets.token_hex(6)}"
         path = parent / run_id
         try:
-            private_dir(path)
-            (path / "fingerprint.key").write_bytes(secrets.token_bytes(32))
-            if os.name == "posix":
-                (path / "fingerprint.key").chmod(0o600)
-            return run_id, path
+            path.mkdir(mode=0o700)
         except FileExistsError:
             continue
+        (path / STATE_NAME).mkdir(mode=0o700)
+        with os.fdopen(os.open(path / "fingerprint.key", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as key:
+            key.write(secrets.token_bytes(32))
+        return run_id, path
     raise RuntimeError("could not allocate unique run directory")
 
 
-def preflight(expected_path: Path, observed_path: Path, out: Path) -> bool:
-    expected = json.loads(expected_path.read_text(encoding="utf-8"))
-    observed = json.loads(observed_path.read_text(encoding="utf-8"))
-    keys = ("git_sha", "pack_sha256", "version", "manifest_sha256", "scripts")
-    result = {"expected": expected, "observed": observed,
-              "matches": all(expected.get(k) == observed.get(k) for k in keys)}
-    if set(expected) != set(keys) or set(observed) != set(keys):
-        result["matches"] = False
-    out.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-    if os.name == "posix":
-        out.chmod(0o600)
-    return result["matches"]
+def candidate(payload: bytes) -> dict:
+    def unique_keys(items: list[tuple[str, object]]) -> dict:
+        result = dict(items)
+        if len(result) != len(items):
+            raise ValueError("duplicate candidate field")
+        return result
+
+    value = json.loads(payload, object_pairs_hook=unique_keys)
+    if not isinstance(value, dict) or value.keys() != CANDIDATE_FIELDS:
+        raise ValueError("invalid candidate fields")
+
+    def hex_digest(raw: object, length: int) -> bool:
+        return isinstance(raw, str) and re.fullmatch(rf"[0-9a-f]{{{length}}}", raw) is not None
+
+    scripts = value["scripts"]
+    if (not hex_digest(value["git_sha"], 40)
+            or not hex_digest(value["pack_sha256"], 64)
+            or not hex_digest(value["manifest_sha256"], 64)
+            or not isinstance(value["version"], str) or not value["version"].strip()
+            or not isinstance(scripts, dict) or HOOK_NAME not in scripts
+            or any(not re.fullmatch(r"[A-Za-z0-9_-]+\.(py|ts)", name)
+                   or not hex_digest(sha, 64) for name, sha in scripts.items())):
+        raise ValueError("invalid candidate revision, version, or digests")
+    return value
 
 
-def registry(state_dir: Path, hook: Path, runtime: str, session: str, native: str) -> dict:
-    env = {**os.environ, "ORCA_DISPATCH_STATE_DIR": str(state_dir.resolve())}
-    result = subprocess.run([sys.executable, str(hook), "status", "--runtime", runtime],
-                            env=env, capture_output=True, text=True, check=True, timeout=5)
-    bindings = json.loads(result.stdout).get("bindings", {})
-    prefix = json.dumps([runtime, session, native], separators=(",", ":"))
-    entry = bindings.get(prefix)
-    if not isinstance(entry, dict):
-        raise RuntimeError("exact candidate binding not found")
-    if (entry.get("runtime") != runtime or entry.get("orca_session_id") != session
-            or entry.get("conversation_id") != native or entry.get("role") not in ("home", "task-line", "worker")):
-        raise RuntimeError("candidate binding readback mismatch")
-    return entry
+def artifact(path: Path) -> Path:
+    if path != path.resolve(strict=True) or not path.is_file():
+        raise ValueError(f"expected canonical regular artifact: {path}")
+    return path
+
+
+def verification(args: argparse.Namespace, run_dir: Path) -> bytes:
+    expected_raw = args.expected.read_bytes()
+    expected_sha = hashlib.sha256(expected_raw).hexdigest()
+    if expected_sha != args.expected_sha256:
+        raise ValueError("expected candidate does not match the pinned SHA-256")
+    expected = candidate(expected_raw)
+    observed = candidate(args.observed.read_bytes())
+    if expected != observed:
+        raise ValueError("expected and observed candidate differ")
+
+    hook = artifact(args.hook)
+    if hook.name != HOOK_NAME:
+        raise ValueError(f"expected hook named {HOOK_NAME}")
+    measured = {
+        "pack_sha256": digest(artifact(args.pack)),
+        "manifest_sha256": digest(artifact(args.manifest)),
+        "scripts": {name: digest(artifact(hook.parent / name)) for name in observed["scripts"]},
+    }
+    for field, value in measured.items():
+        if value != observed[field]:
+            raise ValueError(f"candidate artifact mismatch: {field}")
+    record = {"run_id": args.run_id, "run_dir": str(run_dir), "expected_sha256": expected_sha,
+              "candidate": observed, "hook": str(hook), "pack": str(args.pack), "manifest": str(args.manifest)}
+    return (json.dumps(record, sort_keys=True, indent=2) + "\n").encode()
+
+
+def preflight(args: argparse.Namespace) -> None:
+    run_dir = run_directory(args.run_id, args.run_dir)
+    fingerprint_key(run_dir)
+    candidate_state(run_dir)
+    record = verification(args, run_dir)
+    fd = os.open(run_dir / PREFLIGHT_NAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as output:
+        output.write(record)
+
+
+def verified_state(args: argparse.Namespace) -> Path:
+    run_dir = run_directory(args.run_id, args.run_dir)
+    fingerprint_key(run_dir)
+    record = run_dir / PREFLIGHT_NAME
+    private_path(record, stat.S_IFREG)
+    if record.read_bytes() != verification(args, run_dir):
+        raise ValueError("preflight record does not match this run and verified candidate")
+    return candidate_state(run_dir)
+
+
+def invoke_hook(state: Path, hook: Path, action: str, *flags: str) -> dict:
+    env = {**os.environ, "ORCA_DISPATCH_STATE_DIR": str(state)}
+    result = subprocess.run([sys.executable, str(hook), action, *flags],
+                            env=env, capture_output=True, text=True, check=True, timeout=5,
+                            umask=0o077 if os.name == "posix" else -1)
+    payload = json.loads(result.stdout)
+    if not isinstance(payload, dict):
+        raise RuntimeError("invalid candidate hook response")
+    return payload
+
+
+def bindings(state: Path, hook: Path, runtime: str) -> dict:
+    result = invoke_hook(state, hook, "status", "--runtime", runtime).get("bindings")
+    if not isinstance(result, dict):
+        raise RuntimeError("invalid candidate binding readback")
+    # The native status command treats corrupt input as empty. Check the actual file too.
+    registry = state / "bindings.json"
+    if registry.exists():
+        private_path(registry, stat.S_IFREG)
+        if json.loads(registry.read_bytes()) != result:
+            raise RuntimeError("candidate binding readback differs from registry")
+    for key, entry in result.items():
+        if not isinstance(entry, dict) or entry.get("runtime") not in RUNTIMES:
+            raise RuntimeError("invalid typed candidate registry entry")
+        ids = [entry.get("runtime"), entry.get("orca_session_id"), entry.get("conversation_id")]
+        if key != json.dumps(ids, separators=(",", ":")) or not all(isinstance(v, str) and v for v in ids):
+            raise RuntimeError("candidate registry key does not match its exact identity")
+    return result
+
+
+def binding_scope(args: argparse.Namespace) -> tuple[Path, str, list[str]]:
+    if args.runtime not in RUNTIMES:
+        raise ValueError("invalid candidate runtime")
+    session = args.session.strip().removeprefix("orca_session_id:")
+    native = args.native.strip()
+    if not session or not native or session != session.strip() or session.startswith("orca_session_id:"):
+        raise ValueError("candidate binding requires both session IDs")
+    state = verified_state(args)
+    key = json.dumps([args.runtime, session, native], separators=(",", ":"))
+    return state, key, ["--runtime", args.runtime, "--orca-session-id", session, "--conversation-id", native]
 
 
 def bind(args: argparse.Namespace) -> None:
-    if not args.run_dir.is_dir() or args.run_dir.name != args.run_id:
-        raise RuntimeError("run-id and private run directory do not match")
-    if not args.preflight.is_file():
-        raise RuntimeError("successful preflight record required before bind")
-    check = json.loads(args.preflight.read_text(encoding="utf-8"))
-    if check.get("matches") is not True:
-        raise RuntimeError("preflight failed; refusing bind")
-    state = args.state_dir.resolve()
-    default = (Path.home() / ".local/state/orca-dispatch").resolve()
-    if state == default or not state.is_relative_to(args.run_dir.resolve()):
-        raise RuntimeError("candidate state must be under this private run directory")
-    env = {**os.environ, "ORCA_DISPATCH_STATE_DIR": str(state)}
-    cmd = [sys.executable, str(args.hook), "bind", "--runtime", args.runtime,
-           "--orca-session-id", args.session, "--conversation-id", args.native,
-           "--data", json.dumps({"role": args.role, "item_number": args.item}, separators=(",", ":"))]
-    subprocess.run(cmd, env=env, check=True, timeout=5)
-    registry(state, args.hook, args.runtime, args.session, args.native)
+    state, key, flags = binding_scope(args)
+    if args.role not in ROLES or (args.role != "home" and
+                                  (type(args.item) is not int or args.item < 1)):
+        raise ValueError("candidate binding requires a valid role and Item for task-line or worker")
+    before = bindings(state, args.hook, args.runtime)
+    if key in before:
+        raise RuntimeError("exact candidate binding already exists")
+    data = {"role": args.role, "item_number": args.item}
+    if invoke_hook(state, args.hook, "bind", *flags, "--data", json.dumps(data)).get("updated") != 1:
+        raise RuntimeError("candidate bind did not update exactly one entry")
+    runtime, session, native = json.loads(key)
+    after = bindings(state, args.hook, args.runtime)
+    if after != {**before, key: {**data, "runtime": runtime, "orca_session_id": session,
+                                 "conversation_id": native}}:
+        raise RuntimeError("exact candidate binding readback mismatch")
 
 
 def unbind(args: argparse.Namespace) -> None:
-    state = args.state_dir.resolve()
-    if state == (Path.home() / ".local/state/orca-dispatch").resolve():
-        raise RuntimeError("refusing to touch the default/global registry")
-    env = {**os.environ, "ORCA_DISPATCH_STATE_DIR": str(state)}
-    subprocess.run([sys.executable, str(args.hook), "unbind", "--runtime", args.runtime,
-                    "--orca-session-id", args.session, "--conversation-id", args.native],
-                   env=env, check=True, timeout=5)
-    result = subprocess.run([sys.executable, str(args.hook), "status", "--runtime", args.runtime],
-                            env=env, capture_output=True, text=True, check=True, timeout=5)
-    bindings = json.loads(result.stdout).get("bindings", {})
-    key = json.dumps([args.runtime, args.session, args.native], separators=(",", ":"))
-    if key in bindings:
-        raise RuntimeError("candidate binding cleanup readback failed")
+    state, key, flags = binding_scope(args)
+    before = bindings(state, args.hook, args.runtime)
+    runtime, session, native = json.loads(key)
+    entry = before.get(key)
+    if not isinstance(entry, dict) or (entry.get("runtime"), entry.get("orca_session_id"),
+                                       entry.get("conversation_id")) != (runtime, session, native):
+        raise RuntimeError("exact candidate binding not found")
+    if invoke_hook(state, args.hook, "unbind", *flags).get("updated") != 1:
+        raise RuntimeError("candidate cleanup did not remove exactly one entry")
+    del before[key]
+    if bindings(state, args.hook, args.runtime) != before:
+        raise RuntimeError("exact candidate binding cleanup readback failed")
 
 
 def fingerprint(run_dir: Path, namespace: str, value: str) -> str:
-    key = (run_dir / "fingerprint.key").read_bytes()
+    key = fingerprint_key(run_directory(run_dir.name, run_dir))
     return hmac.new(key, f"{namespace}\0{value}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def main() -> int:
-    p = argparse.ArgumentParser()
-    sub = p.add_subparsers(dest="action", required=True)
-    init = sub.add_parser("init-run"); init.add_argument("parent", type=Path)
-    check = sub.add_parser("preflight"); check.add_argument("expected", type=Path); check.add_argument("observed", type=Path); check.add_argument("output", type=Path)
-    b = sub.add_parser("bind")
-    for name in ("run-id", "runtime", "session", "native", "role"):
-        b.add_argument("--" + name, required=True)
-    for name in ("run-dir", "preflight", "state-dir", "hook"):
-        b.add_argument("--" + name, type=Path, required=True)
-    b.add_argument("--item", type=int)
-    clean = sub.add_parser("unbind")
-    for name in ("runtime", "session", "native"):
-        clean.add_argument("--" + name, required=True)
-    clean.add_argument("--state-dir", type=Path, required=True); clean.add_argument("--hook", type=Path, required=True)
-    a = p.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("init-run").add_argument("parent", type=Path)
+    for action in ("preflight", "bind", "unbind"):
+        command = sub.add_parser(action)
+        command.add_argument("--run-id", required=True)
+        command.add_argument("--expected-sha256", required=True)
+        for name in ("run-dir", "expected", "observed", "hook", "pack", "manifest"):
+            command.add_argument("--" + name, type=Path, required=True)
+        if action != "preflight":
+            command.add_argument("--runtime", choices=RUNTIMES, required=True)
+            command.add_argument("--session", required=True)
+            command.add_argument("--native", required=True)
+        if action == "bind":
+            command.add_argument("--role", choices=ROLES, required=True)
+            command.add_argument("--item", type=int)
+
+    args = parser.parse_args()
     try:
-        if a.action == "init-run":
-            run_id, path = create_run(a.parent); print(json.dumps({"run_id": run_id, "path": str(path)})); return 0
-        if a.action == "preflight": return 0 if preflight(a.expected, a.observed, a.output) else 2
-        if a.action == "unbind": unbind(a); return 0
-        bind(a); return 0
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-        print(str(exc), file=sys.stderr); return 1
+        if args.action == "init-run":
+            run_id, path = create_run(args.parent)
+            print(json.dumps({"run_id": run_id, "path": str(path)}))
+        elif args.action == "preflight":
+            preflight(args)
+        elif args.action == "bind":
+            bind(args)
+        else:
+            unbind(args)
+        return 0
+    except (OSError, ValueError, RuntimeError, RecursionError, subprocess.SubprocessError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

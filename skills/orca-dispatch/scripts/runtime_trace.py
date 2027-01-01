@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Per-run redacted hook trace wrapper with fail-closed PreToolUse handling."""
+"""Replay synthetic hook events and write candidate evidence for offline review."""
 from __future__ import annotations
 
 import argparse
@@ -7,10 +7,13 @@ import hashlib
 import hmac
 import json
 import os
+import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+from runtime_evidence import candidate_state, fingerprint_key, private_path, run_directory
 
 
 def fp(key: bytes, namespace: str, value: object) -> str | None:
@@ -102,45 +105,31 @@ def safe_event_field(event: dict, primary: str, alternate: str, nested: tuple[st
 
 
 def record_trace(trace: Path, record: dict) -> None:
-    if trace.is_symlink() or (trace.exists() and not trace.is_file()):
-        raise OSError("trace target must be a regular non-symlink file")
-    if os.name == "posix" and trace.exists():
-        trace.chmod(0o600)
-    fd = os.open(trace, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    if trace.exists() or trace.is_symlink():
+        private_path(trace, stat.S_IFREG)
+    fd = os.open(trace, flags, 0o600)
     with os.fdopen(fd, "ab") as out:
         out.write(json.dumps(record, sort_keys=True).encode() + b"\n")
 
 
 def main() -> int:
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--run-id", required=True)
     p.add_argument("--run-dir", type=Path, required=True)
     p.add_argument("--hook", type=Path, required=True)
     p.add_argument("--runtime", choices=("antigravity", "codex", "claude", "pi"), required=True)
     a = p.parse_args()
-    if a.run_dir.is_symlink():
-        print("run directory must not be a symlink", file=sys.stderr)
-        return 2
-    run_dir = a.run_dir.resolve()
-    if run_dir.name != a.run_id or not run_dir.is_dir():
-        print("run-id/directory mismatch", file=sys.stderr); return 2
-    if os.name == "posix" and run_dir.stat().st_mode & 0o077:
-        print("unsafe run directory permissions", file=sys.stderr); return 2
-    trace, key_path = run_dir / "events.jsonl", run_dir / "fingerprint.key"
     try:
-        if not key_path.is_file() or key_path.is_symlink():
-            raise OSError("missing or invalid fingerprint key")
-        if os.name == "posix" and key_path.stat().st_mode & 0o077:
-            raise OSError("unsafe fingerprint key permissions")
-        if trace.is_symlink() or (trace.exists() and not trace.is_file()):
-            raise OSError("trace target must be a regular non-symlink file")
-        if os.name == "posix" and trace.exists() and trace.stat().st_mode & 0o077:
-            raise OSError("unsafe trace permissions")
-        key = key_path.read_bytes()
-        if len(key) < 32:
-            raise OSError("fingerprint key is too short")
-    except OSError as exc:
-        print(str(exc), file=sys.stderr); return 2
+        run_dir = run_directory(a.run_id, a.run_dir)
+        state = candidate_state(run_dir)
+        key = fingerprint_key(run_dir)
+        trace = run_dir / "events.jsonl"
+        if trace.exists() or trace.is_symlink():
+            private_path(trace, stat.S_IFREG)
+    except (OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
 
     raw = sys.stdin.buffer.read()
     pretool = False
@@ -155,7 +144,9 @@ def main() -> int:
         pretool = decision_event == "PreToolUse"
         process = subprocess.run([sys.executable, str(a.hook), "hook", "--runtime", a.runtime],
                                  input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 timeout=8, check=False)
+                                 timeout=8, check=False,
+                                 env={**os.environ, "ORCA_DISPATCH_STATE_DIR": str(state)},
+                                 umask=0o077 if os.name == "posix" else -1)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         if pretool:
             sys.stdout.buffer.write(fail_response(a.runtime, f"Hook execution failed: {exc}"))
@@ -169,7 +160,11 @@ def main() -> int:
         if decision_event != "Stop" and not stdout:
             raise ValueError("native hook returned empty stdout")
         parsed = strict_json_loads(stdout) if stdout else {}
-        result, decision, reason_present = validate_response(parsed, a.runtime, decision_event)
+        if pretool and parsed == {} and process.returncode == 0:
+            # An empty success carries no candidate decision, including for Codex and Claude.
+            result, decision, reason_present = parsed, None, False
+        else:
+            result, decision, reason_present = validate_response(parsed, a.runtime, decision_event)
         if result is not parsed:
             stdout = json.dumps(result, separators=(",", ":")).encode()
     except (ValueError, RecursionError) as exc:
