@@ -2,17 +2,61 @@
 
 The main Orca Item and the [operating protocol](protocol.md) remain authoritative. A hook can add task context, intercept supported native tools, or request one continuation for pending Home coordination. It grants no permissions and sends no mail. Keep platform permission and status hooks enabled.
 
-## Prepare private offline evidence
+## Replay local offline fixtures
 
-Use `runtime_evidence.py init-run <private-parent>` to allocate a fresh run. Its returned canonical path and ID identify the run. The helper creates the fingerprint key and the only candidate registry location, `<run-dir>/candidate-state`. Use a separate run for every replay or candidate. Keep the directory and candidate artifacts under the operator's control, and serialize operations within a run.
+The repository has no independent host trust root for these helpers. The legacy
+`runtime_evidence.py preflight`, `bind`, and `unbind` commands exit with an error.
+Caller-supplied metadata, matching digests and a Git SHA cannot authorize them.
+Host acceptance requires an independently controlled review policy, measured loaded
+code and state, and identities and event outcomes from the same host session.
 
-Save the expected candidate metadata from a trusted release or review record outside the run. Obtain its SHA-256 independently of observed inputs and the run directory. The expected and observed JSON objects each contain `git_sha`, `pack_sha256`, `version`, `manifest_sha256`, and `scripts`. The scripts object maps filenames beside `orca_runtime_hook.py` to their SHA-256 digests and must include the hook itself. Record the Git SHA and version from the frozen candidate's provenance. The helper compares those metadata values with the pinned expectation and independently hashes the supplied archive, manifest and script files. It does not infer Git provenance from an archive's contents.
+Use `runtime_evidence.py init-run <private-parent>` for each offline scenario.
+It prints `scope: untrusted_offline_fixture` with the canonical path and run ID.
+Use `fixture-bind` and `fixture-unbind` with `--run-id`, `--run-dir`, `--runtime`,
+`--session`, and `--native` to seed or remove an exact synthetic identity in
+`<run-dir>/candidate-state/bindings.json`. Bind takes `--role` and a positive
+`--item` for task-line and worker. These commands emit no binding receipt. Create
+a fresh run to replace a legacy preflight directory.
 
-Run `runtime_evidence.py preflight` with `--run-id`, `--run-dir`, `--expected`, `--expected-sha256`, `--observed`, `--pack`, `--manifest`, and `--hook`. Pass canonical absolute paths for the run, pack, manifest and hook. Preflight records one verification for that run. Pass the same inputs to `bind` and `unbind`, with `--runtime`, `--session` and `--native`. Bind also takes `--role` and, for task-line and worker, `--item`. Both commands recheck the pinned expectation, candidate bytes and exact run record before using the registry. They verify the exact typed binding and preserve unrelated entries. Keep the inputs frozen through cleanup. If inputs drift, restore the verified files before using the cleanup helper. The pin is an operator trust input and the run must remain private to that operator.
+Run `runtime_trace.py --offline-fixture --run-id <id> --run-dir <path> --runtime
+<runtime> --hook <standalone-python-fixture>` with a synthetic JSON event on stdin.
+The helper runs a private copy of the source bytes under the caller account.
+Choose code you trust to execute, since a subprocess is not a sandbox. Keep this
+command out of host hook and extension registrations. The source digest identifies
+the replayed bytes under the fixture directory assumptions below. It grants no
+Git or release provenance. Antigravity reads `hookEventName` and `conversationId`,
+and its nested `toolCall` fields take precedence over the corresponding camelCase
+fields. Codex, Claude and Pi read `hook_event_name`, `session_id`, `tool_name`,
+and `tool_input`. Pi uses its extension event names. The Orca fingerprint comes
+from the replay environment, which the fixture operator controls.
 
-`runtime_trace.py` is a standalone command for synthetic stdin replay. It calls one candidate child per invocation, forces that child's state into the private run, and records selected event fields, a candidate decision and child exit status when a trace is written. A successful empty object records no candidate decision. It can also represent a guard error that the direct adapter converted to an empty object. The trace does not capture host execution or permissions. Use a fresh replay run and a trusted fixture or candidate hook. Keep this helper out of host hook and extension registrations.
+Each trace row has `source=offline_replay` and `scope=untrusted_offline_fixture`.
+A child exit of zero with `{}` records `decision_not_returned` with
+`decision_origin=origin_unknown`. A nonzero child exit records
+`fixture_process_failed` and the child status. Input, launch and response errors
+record `wrapper_failed` with a failure stage while the trace path remains writable.
+The wrapper returns nonzero and emits no decision on those errors. A trace setup
+or write failure exits 2 and reports the failure on stderr. The child may already
+have run if writing failed. Every row leaves `native_outcome=origin_unknown`.
 
-Keep raw Orca/native IDs and native transcripts in private local evidence with owner-only access, no upload, and 30-day default retention. Remove the key and raw association with the evidence. Reports use stable HMAC-SHA256 fingerprints keyed by the run-local secret, with a 128-bit displayed prefix. Preserve invocation, binding readback, candidate decision, permission event, tool outcome and cleanup as separate evidence.
+Use a local POSIX filesystem with advisory `flock`, descriptor-relative file
+operations and atomic same-directory rename. The stable lock under the run root
+serializes cooperating fixture commands and replays for that run. Registry
+updates check the current entry, replace it atomically and read it back under the
+same lock. A failed readback exits 3 because the replacement may have committed.
+Inspect the local registry before retrying. The file is synced before replacement.
+Directory-entry durability after power loss is outside this contract.
+
+The commands check ownership, owner-only mode bits and entry types for fixture
+state. Use an operator-owned parent and trusted ancestors and keep all other
+writers out, including direct live adapters. ACLs, inherited ACLs, mount behavior,
+privileged processes and other processes with the same UID are host concerns.
+The checks reject observed substitutions but do not promise protection against
+hostile concurrent pathname or file-content changes. Windows and network
+filesystems are outside the supported boundary. Treat child stderr, raw inputs,
+synthetic bindings and run-local keys as private. Reports use per-run HMAC-SHA256
+fingerprints with 128-bit displayed prefixes. Retain raw identities and
+transcripts locally with owner-only access and the 30-day default retention.
 
 ## Verify host outcomes separately
 
