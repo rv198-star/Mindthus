@@ -9,11 +9,13 @@
     {
       "test_id": "orca-dispatch-runtime-hook",
       "paths": [
-        "tests/test_orca_dispatch_runtime_hook.py"
+        "tests/test_orca_dispatch_runtime_hook.py",
+        "tests/test_runtime_evidence.py",
+        "tests/test_runtime_trace.py"
       ],
       "owner": "skill",
       "protects": [
-        "dual identity, strict Antigravity hook guards, operator lifecycle, and fail-open behavior"
+        "dual identity, strict Antigravity hook guards, operator lifecycle, private offline evidence fixtures and replay provenance, and fail-open behavior"
       ],
       "introduced_by": "orca-dispatch P1 repair",
       "lifecycle_status": "active_regression",

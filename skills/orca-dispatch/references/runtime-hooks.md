@@ -2,6 +2,68 @@
 
 The main Orca Item and the [operating protocol](protocol.md) remain authoritative. A hook can add task context, intercept supported native tools, or request one continuation for pending Home coordination. It grants no permissions and sends no mail. Keep platform permission and status hooks enabled.
 
+## Replay local offline fixtures
+
+The repository has no independent host trust root for these helpers. The legacy
+`runtime_evidence.py preflight`, `bind`, and `unbind` commands exit with an error.
+Caller-supplied metadata, matching digests and a Git SHA cannot authorize them.
+Host acceptance requires an independently controlled review policy, measured loaded
+code and state, and identities and event outcomes from the same host session.
+
+Use `runtime_evidence.py init-run <private-parent>` for each offline scenario.
+It prints `scope: untrusted_offline_fixture` with the canonical path and run ID.
+Use `fixture-bind` and `fixture-unbind` with `--run-id`, `--run-dir`, `--runtime`,
+`--session`, and `--native` to seed or remove an exact synthetic identity in
+`<run-dir>/candidate-state/bindings.json`. Bind takes `--role` and a positive
+`--item` for task-line and worker. These commands emit no binding receipt. Create
+a fresh run to replace a legacy preflight directory.
+
+Run `runtime_trace.py --offline-fixture --run-id <id> --run-dir <path> --runtime
+<runtime> --hook <standalone-python-fixture>` with a synthetic JSON event on stdin.
+The helper runs a private copy of the source bytes under the caller account.
+Choose code you trust to execute, since a subprocess is not a sandbox. Keep this
+command out of host hook and extension registrations. The source digest identifies
+the replayed bytes under the fixture directory assumptions below. It grants no
+Git or release provenance. Antigravity reads `hookEventName` and `conversationId`,
+and its nested `toolCall` fields take precedence over the corresponding camelCase
+fields. Codex, Claude and Pi read `hook_event_name`, `session_id`, `tool_name`,
+and `tool_input`. Pi uses its extension event names. The Orca fingerprint comes
+from the replay environment, which the fixture operator controls.
+
+Each trace row has `source=offline_replay` and `scope=untrusted_offline_fixture`.
+A child exit of zero with `{}` records `decision_not_returned` with
+`decision_origin=origin_unknown`. A nonzero child exit records
+`fixture_process_failed` and the child status. Input, launch and response errors
+record `wrapper_failed` with a failure stage while the trace path remains writable.
+The wrapper returns nonzero and emits no decision on those errors. A trace setup
+or write failure exits 2 and reports the failure on stderr. The child may already
+have run if writing failed. Every row leaves `native_outcome=origin_unknown`.
+
+Use a local POSIX filesystem with advisory `flock`, descriptor-relative file
+operations and atomic same-directory rename. The stable lock under the run root
+serializes cooperating fixture commands and replays for that run. Registry
+updates check the current entry, replace it atomically and read it back under the
+same lock. A failed readback exits 3 because the replacement may have committed.
+Inspect the local registry before retrying. The file is synced before replacement.
+Directory-entry durability after power loss is outside this contract.
+
+The commands check ownership, owner-only mode bits and entry types for fixture
+state. Use an operator-owned parent and trusted ancestors and keep all other
+writers out, including direct live adapters. ACLs, inherited ACLs, mount behavior,
+privileged processes and other processes with the same UID are host concerns.
+The checks reject observed substitutions but do not promise protection against
+hostile concurrent pathname or file-content changes. Windows and network
+filesystems are outside the supported boundary. Treat child stderr, raw inputs,
+synthetic bindings and run-local keys as private. Reports use per-run HMAC-SHA256
+fingerprints with 128-bit displayed prefixes. Retain raw identities and
+transcripts locally with owner-only access and the 30-day default retention.
+
+## Verify host outcomes separately
+
+Register one direct Orca Dispatch handler per event in the session's effective configuration. Check project, user and plugin sources for duplicate registration, including Pi extension discovery. Duplicate registrations can evaluate the same tool call twice or compete to consume a pending Stop continuation. Keep each host's native permission hooks and failure handling in place.
+
+For native acceptance, record the effective source, matched hook and runtime identities, corresponding permission or tool verdict, and target state from that same host session. A trace or successful child exit alone leaves the native outcome unknown. Antigravity's native `PreToolUse` matcher and deny outcome need a separate authorized run. Compare the loaded configuration, matcher and candidate deny with host evidence that the tool did not execute and independently check that the target stayed unchanged. Treat an execution failure or an ambiguous outcome as unverified.
+
 ## Install and roll back
 
 Use the `orca-dispatch/` directory from one immutable release pack. Install its Skill using the Agent's normal discovery path, and keep this directory intact so the adapter and `scripts/check_close.py` stay on the same revision. Begin in an isolated Orca workspace with its own `ORCA_DISPATCH_STATE_DIR`. Record the pack version, digest, Git SHA, and before/after configuration hashes. Back up the configuration or record that it was absent. Add only the entries below and use the runtime's normal trust process, scoped to the test workspace. Do not enable non-test bindings during validation.
